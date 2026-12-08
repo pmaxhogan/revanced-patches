@@ -7,7 +7,11 @@ python3 tests/translation-playback/run.py --java-home "$JAVA_HOME"
 python3 tests/translation-playback/run.py --java-home "$JAVA_HOME" --mutation
 ```
 
-The normal Android unit suite also runs `TranslationPlaybackStateTest` through `:extensions:shared:testDebugUnitTest`.
+The normal Android unit suite also runs `TranslationPlaybackStateTest` through `:shared:common:test`.
+
+On `reseam`, run the Yandex audio synchronization tests with
+`python3 tests/translation-playback/run.py --yandex-audio`. The full standalone
+runner still expects upstream preference classes that are absent on this branch.
 
 ## Scope
 

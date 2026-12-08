@@ -1,0 +1,129 @@
+name: Build patches (.reseam)
+
+# Builds the anddea patches bundle (.reseam) FROM SOURCE with Max's baked-in setting
+# defaults (see vantage/defaults.tsv), signs it with the fork's own bundle key, and
+# publishes it as a Release (the bundle plus its patches.json index) that the Vantage
+# builder consumes. Upstream's own release.yml is owner-gated to anddea and never runs
+# here.
+#
+# VERSIONING: gradle.properties is kept byte-identical to upstream anddea so the
+# nightly sync-upstream PR never conflicts on the version line. The Vantage suffix
+# is applied HERE at build time as "<upstream-version>-vantage.<VANTAGE_REV>" - used
+# for the release tag and recorded in the signed bundle via -PreleaseTag. Bump
+# VANTAGE_REV below for a Vantage-only rebuild on the same upstream version (an
+# upstream bump already yields a fresh tag on its own).
+#
+# DEFAULTS: upstream's settings declarations are likewise kept byte-identical. The
+# Vantage default flips live in vantage/defaults.tsv and are applied to the
+# checked-out source by vantage/apply-defaults.py just before the Gradle build. The
+# script fails this job if any row no longer matches upstream exactly once (renamed
+# key, changed default) - fix the row in defaults.tsv and push.
+#
+# SIGNING: a .reseam bundle only loads when it is signed, and whoever patches with it
+# names the signer's public key (--trust). The key is the repo secret
+# BUNDLE_SIGNING_KEY_B64 (base64 of the key file `reseam bundle keygen` wrote); its
+# public half is committed in vantage/bundle-pubkey.txt and this job fails if the
+# built bundle was signed by anything else. The Reseam CLI version always matches the
+# Gradle plugin version in settings.gradle.kts (.github/actions/reseam-cli).
+#
+# Only a push to dev publishes. Pushes to vantage/** branches build, sign and upload
+# the bundle as a workflow artifact, so a change can be tried without a release.
+on:
+  push:
+    branches: [dev, 'vantage/**']
+    paths:
+      - 'apps/**'
+      - 'shared/**'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'manifest.toml'
+      - 'vantage/**'
+      - '.github/actions/reseam-cli/**'
+      - '.github/workflows/build-bundle.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-bundle-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  # Vantage build revision. See the VERSIONING note above. Bump this string for a
+  # Vantage-only rebuild on the SAME upstream version; leave it when an upstream
+  # sync bumps the base version (that already produces a new tag).
+  VANTAGE_REV: "1"
+
+jobs:
+  build:
+    if: github.repository_owner == 'pmaxhogan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - name: Compute Vantage version
+        run: |
+          set -euo pipefail
+          BASE="$(grep -E '^version = ' gradle.properties | sed -E 's/version = *//')"
+          VVER="${BASE}-vantage.${VANTAGE_REV}"
+          echo "VVER=$VVER" >> "$GITHUB_ENV"
+          echo "Building Vantage version $VVER (upstream base $BASE, rev $VANTAGE_REV)"
+
+      - name: Apply Vantage setting defaults
+        run: python3 vantage/apply-defaults.py
+
+      - name: Install the Reseam CLI
+        uses: ./.github/actions/reseam-cli
+
+      - name: Write the signing key
+        env:
+          BUNDLE_SIGNING_KEY_B64: ${{ secrets.BUNDLE_SIGNING_KEY_B64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$BUNDLE_SIGNING_KEY_B64" ] || { echo "::error::repo secret BUNDLE_SIGNING_KEY_B64 is not set"; exit 1; }
+          printf '%s' "$BUNDLE_SIGNING_KEY_B64" | base64 -d > "$RUNNER_TEMP/bundle-signing.key"
+          chmod 600 "$RUNNER_TEMP/bundle-signing.key"
+          echo "RESEAM_BUNDLE_KEY=$RUNNER_TEMP/bundle-signing.key" >> "$GITHUB_ENV"
+
+      - name: Build and sign the bundle
+        run: |
+          chmod +x gradlew
+          ./gradlew bundle -PreleaseTag="v$VVER" --no-daemon --stacktrace
+
+      - name: Check the bundle
+        run: |
+          set -euo pipefail
+          BUNDLE="$(ls build/reseam/*.reseam)"
+          [ "$(echo "$BUNDLE" | wc -l)" = 1 ] || { echo "::error::expected one bundle, got: $BUNDLE"; exit 1; }
+          echo "BUNDLE=$BUNDLE" >> "$GITHUB_ENV"
+          WANT="$(tr -d '[:space:]' < vantage/bundle-pubkey.txt)"
+          "$RESEAM_BIN" bundle list --json --trust "$WANT" "$BUNDLE" > "$RUNNER_TEMP/bundle.json"
+          python3 vantage/check-bundle.py "$RUNNER_TEMP/bundle.json" "$WANT" "$VVER"
+
+      - name: Upload the bundle (branch builds)
+        if: github.ref != 'refs/heads/dev'
+        uses: actions/upload-artifact@v5
+        with:
+          name: reseam-bundle
+          path: ${{ env.BUNDLE }}
+          if-no-files-found: error
+
+      - name: Publish the release
+        if: github.ref == 'refs/heads/dev'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "anddea patches $VVER built from source with Vantage baked-in setting defaults (Shorts/comments/community-posts hidden, Subscriptions start page, DeArrow, copy-URL buttons). Consumed by the Vantage builder. Signed by $(tr -d '[:space:]' < vantage/bundle-pubkey.txt). Built $(date -u +%Y-%m-%dT%H:%M:%SZ) from ${GITHUB_SHA}." > "$RUNNER_TEMP/notes.md"
+          "$RESEAM_BIN" release patches "$BUNDLE" --tag "v$VVER" --notes "$RUNNER_TEMP/notes.md"

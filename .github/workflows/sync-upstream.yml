@@ -20,7 +20,7 @@ name: Sync upstream (anddea dev)
 #
 # Requires repo secret SYNC_PAT: a fine-grained PAT scoped to THIS repo with
 # Contents:RW, Pull requests:RW, Workflows:RW. The PAT (not the default
-# GITHUB_TOKEN) is used so the auto-merge's push to dev triggers build-mpp.yml
+# GITHUB_TOKEN) is used so the auto-merge's push to dev triggers build-bundle.yml
 # (GITHUB_TOKEN-authored events do not trigger further workflows).
 
 on:
@@ -113,23 +113,24 @@ jobs:
           done
           echo "mergeable=$STATE"
 
-          # Vantage setting defaults are applied to Settings.java at build time from
-          # vantage/defaults.tsv (see build-mpp.yml). A clean git merge says nothing
-          # about whether those rows still match upstream's Settings.java, so check
-          # them against the PR head BEFORE merging. On a mismatch leave the PR open:
-          # fix the row(s) in vantage/defaults.tsv on dev, then re-run this workflow.
-          SETTINGS="extensions/shared/src/main/java/app/morphe/extension/youtube/settings/Settings.java"
+          # Vantage setting defaults are applied to upstream's YouTube settings
+          # declarations at build time from vantage/defaults.tsv (see build-bundle.yml).
+          # A clean git merge says nothing about whether those rows still match
+          # upstream's declarations, so check them against the PR head BEFORE merging.
+          # On a mismatch leave the PR open: fix the row(s) in vantage/defaults.tsv on
+          # dev, then re-run this workflow.
+          SETTINGS="apps/youtube/settings"
           if [ "$STATE" = "MERGEABLE" ]; then
-            if ! { git checkout --quiet "$HSHA" -- "$SETTINGS" && python3 vantage/apply-defaults.py --check; }; then
+            if ! { rm -rf "$SETTINGS" && git checkout --quiet "$HSHA" -- "$SETTINGS" && python3 vantage/apply-defaults.py --check; }; then
               gh pr edit "$NUM" --repo "$GITHUB_REPOSITORY" --add-label needs-manual-merge 2>/dev/null || true
-              echo "::warning::Sync PR #$NUM merges cleanly but vantage/defaults.tsv no longer matches upstream Settings.java - left open. Update defaults.tsv on dev and re-run."
+              echo "::warning::Sync PR #$NUM merges cleanly but vantage/defaults.tsv no longer matches upstream's YouTube settings - left open. Update defaults.tsv on dev and re-run."
               exit 0
             fi
           fi
 
           if [ "$STATE" = "MERGEABLE" ]; then
             gh pr merge "$NUM" --repo "$GITHUB_REPOSITORY" --merge
-            echo "Auto-merged sync PR #$NUM (clean). build-mpp.yml will rebuild the .mpp."
+            echo "Auto-merged sync PR #$NUM (clean). build-bundle.yml will rebuild the bundle."
           elif [ "$STATE" = "CONFLICTING" ]; then
             gh pr edit "$NUM" --repo "$GITHUB_REPOSITORY" --add-label needs-manual-merge 2>/dev/null || true
             echo "::warning::Sync PR #$NUM CONFLICTS with baked-in commits - left open for manual resolution."
