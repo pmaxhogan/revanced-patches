@@ -15,6 +15,10 @@ REQUIRED = (
     "Settings for YouTube",
     "Settings for YouTube Music",
     "GmsCore support",
+    # Vantage-only YouTube Music patches (apps/vantage-music/patch).
+    "Keep playback on activity destroy",
+    "Play videos Music marks unavailable",
+    "Seek buttons for long tracks",
 )
 
 

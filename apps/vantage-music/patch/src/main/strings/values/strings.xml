@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="keep_playback">Keep playback on activity destroy</string>
+    <string name="keep_playback_description">Keeps background playback and its media foreground service alive when the system destroys MusicActivity to reclaim memory. A user-initiated close (back press or swipe from recents) still stops playback.</string>
+    <string name="long_track_seek_buttons">Seek buttons for long tracks</string>
+    <string name="long_track_seek_buttons_description">Shows the podcast-style rewind 10 s / forward 30 s buttons in the media notification, for any track longer than a set length.</string>
+    <string name="long_track_seek_buttons_minimum_minutes">Minimum length (minutes)</string>
+    <string name="long_track_seek_buttons_minimum_minutes_description">Tracks longer than this get the seek buttons. 1 to 600.</string>
+    <string name="play_unplayable">Play videos Music marks unavailable</string>
+    <string name="play_unplayable_description">Plays a video that YouTube Music\'s own player API refuses as \"This video is not available\" when the client used by Spoof video streams can play it. Needs Spoof video streams; does nothing without it.</string>
+</resources>
