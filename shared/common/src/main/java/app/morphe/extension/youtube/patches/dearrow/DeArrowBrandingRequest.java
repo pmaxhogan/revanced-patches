@@ -270,6 +270,7 @@ public final class DeArrowBrandingRequest {
 
         try {
             JSONObject branding = Requester.parseJSONObject(connection).optJSONObject(videoId);
+            VantageDeArrow.noteSubmissions(videoId, branding == null ? null : branding.optJSONArray("titles"));
             if (branding == null) {
                 return Branding.NONE;
             }
