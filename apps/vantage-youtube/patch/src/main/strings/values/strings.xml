@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_titles">AI titles for DeArrow</string>
+    <string name="ai_titles_description">Adds the settings of an optional fallback that asks a retitle server for a title when DeArrow has none. Off until a server address and token are set.</string>
+</resources>

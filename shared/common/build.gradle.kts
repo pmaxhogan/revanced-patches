@@ -22,6 +22,7 @@ plugins {
 dependencies {
     reseamSettings(project(":apps:youtube:settings"))
     reseamSettings(project(":apps:youtube-music:settings"))
+    reseamSettings(project(":apps:vantage-youtube:settings"))
     compileOnly("androidx.annotation:annotation:1.11.0")
     compileOnly("androidx.core:core-ktx:1.13.1")
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ai_titles">AI titles</string>
+    <string name="ai_titles_server_url">AI titles server address</string>
+    <string name="ai_titles_server_url_summary">The https address of a retitle server you run or were invited to. Nothing is sent while this is empty</string>
+    <string name="ai_titles_summary">Asks a retitle server for a title when DeArrow has no title for a video. The title shown today stays until the answer arrives, and is kept if the server does not answer</string>
+    <string name="ai_titles_token">AI titles access token</string>
+    <string name="ai_titles_token_summary">The token of the server, sent only to the address above. Its value is not shown</string>
+    <string name="section_ai_titles">AI titles</string>
+</resources>
