@@ -136,8 +136,28 @@ public class AiTranscriptTest {
         assertEquals(0, tracks.tracks().stream().filter(Track::automatic).count());
     }
 
+    private static void addManualTrack(JSONObject player, String language) throws Exception {
+        renderer(player).getJSONArray("captionTracks").put(new JSONObject()
+                .put("baseUrl", "https://www.youtube.com/api/timedtext?v=AAAAAAAAAAA&lang=" + language)
+                .put("languageCode", language).put("vssId", "." + language));
+    }
+
     @Test
-    public void aDubbedVideoWithNoAutomaticTrackInTheOriginalLanguageIsNotSupplied() throws Exception {
+    public void whereTheOriginalAudioIsKnownOnlyTheTracksInItsLanguageAreKeptManualOnesToo() throws Exception {
+        JSONObject player = dubbed();
+        addManualTrack(player, "de");
+        addManualTrack(player, "en-GB");
+        AiTranscript.Tracks tracks = AiTranscript.parseTracks(player);
+        assertFalse(tracks.ambiguous());
+        assertEquals(2, tracks.tracks().size());
+        // A manual track in the language of the video comes before its automatic track.
+        Track chosen = AiTranscript.chooseTrack(tracks.tracks());
+        assertEquals("en-GB", chosen.languageCode());
+        assertEquals("manual", chosen.kind());
+    }
+
+    @Test
+    public void aVideoWithNoTrackInTheLanguageOfItsOriginalAudioHasNoCaptions() throws Exception {
         JSONObject player = dubbed();
         JSONArray tracks = renderer(player).getJSONArray("captionTracks");
         for (int i = tracks.length() - 1; i >= 0; i--) {
@@ -145,7 +165,24 @@ public class AiTranscriptTest {
                 tracks.remove(i);
             }
         }
-        assertTrue(AiTranscript.parseTracks(player).ambiguous());
+        addManualTrack(player, "de");
+        // A fact that the server can be told: no captions in the language of the video.
+        AiTranscript.Tracks kept = AiTranscript.parseTracks(player);
+        assertFalse(kept.ambiguous());
+        assertTrue(kept.tracks().isEmpty());
+        assertNull(AiTranscript.chooseTrack(kept.tracks()));
+    }
+
+    @Test
+    public void severalAutomaticTracksWithoutAKnownOriginalKeepOnlyTheManualOnes() throws Exception {
+        JSONObject player = dubbed();
+        renderer(player).remove("audioTracks");
+        player.remove("streamingData");
+        addManualTrack(player, "de");
+        AiTranscript.Tracks tracks = AiTranscript.parseTracks(player);
+        assertTrue(tracks.ambiguous());
+        assertEquals(1, tracks.tracks().size());
+        assertEquals("de", tracks.tracks().get(0).languageCode());
     }
 
     @Test

@@ -75,8 +75,8 @@ final class AiTranscript {
      * The caption tracks of a video that can be read.
      *
      * @param ambiguous If the video has several automatic tracks, as a video that is dubbed by a model has one
-     *                  for each dub, and the one of its own speech cannot be told. Nothing is known then of
-     *                  the captions of the video, and not even that it has none, so it is not supplied.
+     *                  for each dub, and the language of its original audio cannot be told. Nothing is known
+     *                  then of the captions of the video, and not even that it has none, so it is not supplied.
      */
     record Tracks(List<Track> tracks, boolean ambiguous) {
     }
@@ -84,8 +84,8 @@ final class AiTranscript {
     /**
      * @return The tracks of the player response that hold captions of the video itself:
      *         not the translated ones, and not the variants that were made by a model.
-     *         Where there are several automatic tracks only the one in the language of the original
-     *         audio of the video is kept, see {@link #originalLanguage}.
+     *         Where the language of the original audio of the video is known, see {@link #originalLanguage},
+     *         only the tracks in that language are kept, the manual ones too.
      */
     static Tracks parseTracks(JSONObject player) throws JSONException {
         List<Track> tracks = new ArrayList<>();
@@ -110,6 +110,19 @@ final class AiTranscript {
             }
             tracks.add(new Track(baseUrl, language, "asr".equals(entry.optString("kind"))));
         }
+        // A video with several audio tracks has captions for each dub, and an automatic track for each one.
+        // Only the tracks in the language of the original audio are the speech of the video itself, and a
+        // video that has none has no captions, which is a fact the server can be told.
+        final String original = originalLanguage(player, renderer);
+        List<Track> kept = new ArrayList<>();
+        if (original != null) {
+            for (Track track : tracks) {
+                if (baseLanguage(track.languageCode()).equals(original)) {
+                    kept.add(track);
+                }
+            }
+            return new Tracks(kept, false);
+        }
         int automatic = 0;
         for (Track track : tracks) {
             if (track.automatic()) {
@@ -119,18 +132,14 @@ final class AiTranscript {
         if (automatic <= 1) {
             return new Tracks(tracks, false);
         }
-        final String original = originalLanguage(player, renderer);
-        List<Track> kept = new ArrayList<>();
-        boolean originalFound = false;
+        // Several automatic tracks and no way to tell the original: none of them is trusted, and as it is
+        // not known if the video has captions, it is not supplied.
         for (Track track : tracks) {
             if (!track.automatic()) {
                 kept.add(track);
-            } else if (original != null && baseLanguage(track.languageCode()).equals(original)) {
-                kept.add(track);
-                originalFound = true;
             }
         }
-        return new Tracks(kept, !originalFound);
+        return new Tracks(kept, true);
     }
 
     /**
