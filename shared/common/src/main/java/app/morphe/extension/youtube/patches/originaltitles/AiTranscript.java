@@ -1,0 +1,350 @@
+package app.morphe.extension.youtube.patches.originaltitles;
+
+import androidx.annotation.Nullable;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The parts of supplying the captions of a video to a retitle server that need no network or Android code,
+ * so they can be tested: which caption track to use, the captions as the server wants them, and the body
+ * of the request. {@link AiTranscriptSupplier} reads the video from YouTube and sends the body.
+ */
+final class AiTranscript {
+
+    /** Segments of a transcript that are sent at most. */
+    static final int MAX_SEGMENTS = 12_000;
+
+    /** The server refuses a body over 2 MB, so a body is made smaller than that. */
+    static final int MAX_BODY_BYTES = 1_800_000;
+
+    static final int MAX_DESCRIPTION_CHARS = 500;
+
+    private AiTranscript() {
+    }
+
+    /** A caption track of the player response. */
+    record Track(String baseUrl, String languageCode, boolean automatic) {
+        String kind() {
+            return automatic ? "asr" : "manual";
+        }
+    }
+
+    /** A line of a transcript, as {@code [startMilliseconds, text]}. */
+    record Segment(long startMs, String text) {
+    }
+
+    /**
+     * @return The tracks of the player response that hold captions of the video itself:
+     *         not the translated ones, and not the variants that were made by a model.
+     */
+    static List<Track> parseTracks(JSONObject player) {
+        List<Track> tracks = new ArrayList<>();
+        JSONObject captions = player.optJSONObject("captions");
+        JSONObject renderer = captions == null ? null : captions.optJSONObject("playerCaptionsTracklistRenderer");
+        JSONArray array = renderer == null ? null : renderer.optJSONArray("captionTracks");
+        if (array == null) {
+            return tracks;
+        }
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject entry = array.optJSONObject(i);
+            if (entry == null) {
+                continue;
+            }
+            String baseUrl = entry.optString("baseUrl", "");
+            if (baseUrl.isEmpty() || baseUrl.contains("variant=gemini") || baseUrl.contains("tlang=")) {
+                continue;
+            }
+            String language = entry.optString("languageCode", "");
+            if (language.isEmpty()) {
+                language = languageOfUrl(baseUrl);
+            }
+            tracks.add(new Track(baseUrl, language, "asr".equals(entry.optString("kind"))));
+        }
+        return tracks;
+    }
+
+    /**
+     * Chooses the track to read. The language of a video is the one its automatic captions are in, as they are made
+     * from what is spoken, so a manual track in that language comes first, then the automatic track.
+     * Where there are no automatic captions the language is not known and the first manual track is used.
+     * A translated track is never used.
+     *
+     * @return The track, or null if the video has none.
+     */
+    @Nullable
+    static Track chooseTrack(List<Track> tracks) {
+        Track automatic = null;
+        for (Track track : tracks) {
+            if (track.automatic()) {
+                automatic = track;
+                break;
+            }
+        }
+        if (automatic != null) {
+            final String language = baseLanguage(automatic.languageCode());
+            for (Track track : tracks) {
+                if (!track.automatic() && baseLanguage(track.languageCode()).equals(language)) {
+                    return track;
+                }
+            }
+            return automatic;
+        }
+        for (Track track : tracks) {
+            if (!track.automatic()) {
+                return track;
+            }
+        }
+        return null;
+    }
+
+    /** @return The language without its region, such as {@code en} for {@code en-GB}, in lowercase. */
+    static String baseLanguage(@Nullable String languageCode) {
+        if (languageCode == null) {
+            return "";
+        }
+        String lower = languageCode.toLowerCase(Locale.ROOT);
+        int end = lower.length();
+        for (int i = 0; i < lower.length(); i++) {
+            if (lower.charAt(i) == '-' || lower.charAt(i) == '_') {
+                end = i;
+                break;
+            }
+        }
+        return lower.substring(0, end);
+    }
+
+    private static String languageOfUrl(String url) {
+        for (String prefix : new String[]{"&lang=", "?lang="}) {
+            int index = url.indexOf(prefix);
+            if (index >= 0) {
+                index += prefix.length();
+                int end = url.indexOf('&', index);
+                return end < 0 ? url.substring(index) : url.substring(index, end);
+            }
+        }
+        return "";
+    }
+
+    /**
+     * @return The address of the captions as JSON: the format that is in the address is replaced.
+     */
+    static String captionUrl(String baseUrl) {
+        String url = baseUrl.replaceAll("&fmt=[^&]*", "").replaceAll("\\?fmt=[^&]*&?", "?");
+        return url + (url.endsWith("?") ? "" : "&") + "fmt=json3";
+    }
+
+    /**
+     * @return If the address is an https address of YouTube, the only place the captions are read from.
+     */
+    static boolean isYouTubeUrl(@Nullable String url) {
+        if (url == null) {
+            return false;
+        }
+        try {
+            URI uri = new URI(url);
+            String host = uri.getHost();
+            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getRawUserInfo() == null && host != null
+                    && (host.equalsIgnoreCase("youtube.com") || host.toLowerCase(Locale.ROOT).endsWith(".youtube.com"));
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /**
+     * @param json The captions as JSON.
+     * @return The lines of the captions in order, without the empty ones. The events that only scroll the
+     *         caption window of automatic captions, which repeat the time of real lines, are not lines.
+     * @throws JSONException If the captions are not JSON.
+     */
+    static List<Segment> parseJson3(String json) throws JSONException {
+        List<Segment> segments = new ArrayList<>();
+        JSONArray events = new JSONObject(json).optJSONArray("events");
+        if (events == null) {
+            return segments;
+        }
+        for (int i = 0; i < events.length(); i++) {
+            JSONObject event = events.optJSONObject(i);
+            if (event == null || event.optInt("aAppend", 0) == 1) {
+                continue;
+            }
+            JSONArray parts = event.optJSONArray("segs");
+            final long startMs = event.optLong("tStartMs", -1);
+            if (parts == null || startMs < 0) {
+                continue;
+            }
+            StringBuilder text = new StringBuilder();
+            for (int j = 0; j < parts.length(); j++) {
+                JSONObject part = parts.optJSONObject(j);
+                if (part != null) {
+                    text.append(part.optString("utf8", ""));
+                }
+            }
+            String line = text.toString().replace('\n', ' ').trim();
+            if (!line.isEmpty()) {
+                segments.add(new Segment(startMs, line));
+            }
+        }
+        return segments;
+    }
+
+    /**
+     * @return At most {@code max} of the segments: every k-th one, so the whole video stays covered.
+     */
+    static List<Segment> thin(List<Segment> segments, int max) {
+        if (max < 1 || segments.size() <= max) {
+            return segments;
+        }
+        final int k = (segments.size() + max - 1) / max;
+        List<Segment> thinned = new ArrayList<>(max);
+        for (int i = 0; i < segments.size(); i += k) {
+            thinned.add(segments.get(i));
+        }
+        return thinned;
+    }
+
+    /** @return If the answer of the player refuses the request because it is taken for a bot, which says nothing about the video. */
+    static boolean isBotCheck(@Nullable JSONObject playabilityStatus) {
+        return playabilityStatus != null
+                && playabilityStatus.toString().toLowerCase(Locale.ROOT).contains("not a bot");
+    }
+
+    /**
+     * @return If the player says the video is gone or private: its status is {@code ERROR}, or its reason
+     *         says the video is private. Any other refusal, such as a bot check, an outdated client, a rate
+     *         limit or a restriction of the region or the age, says nothing reliable about the video.
+     */
+    static boolean isGoneOrPrivate(@Nullable JSONObject playabilityStatus) {
+        if (playabilityStatus == null || isBotCheck(playabilityStatus)) {
+            return false;
+        }
+        return "ERROR".equals(playabilityStatus.optString("status"))
+                || playabilityStatus.optString("reason", "").toLowerCase(Locale.ROOT).contains("private");
+    }
+
+    /**
+     * @param videoDetails The {@code videoDetails} of the player response.
+     * @return The video as the server wants it. The fields are the ones of the player response; the ones
+     *         it does not carry are the ones the protocol says how to fill. {@code isCrawlable} is copied as it
+     *         is, and is left out when there is none, which {@link #canBeSupplied} does not accept.
+     */
+    static JSONObject video(JSONObject videoDetails) throws JSONException {
+        JSONObject video = new JSONObject();
+        video.put("title", videoDetails.optString("title", ""));
+        video.put("author", videoDetails.optString("author", ""));
+        video.put("channelId", videoDetails.optString("channelId", ""));
+        video.put("lengthSeconds", number(videoDetails, "lengthSeconds", 0));
+        video.put("viewCount", videoDetails.has("viewCount")
+                ? number(videoDetails, "viewCount", JSONObject.NULL) : JSONObject.NULL);
+        JSONArray keywords = new JSONArray();
+        JSONArray source = videoDetails.optJSONArray("keywords");
+        for (int i = 0; source != null && i < source.length(); i++) {
+            String keyword = source.optString(i, "");
+            if (!keyword.isEmpty()) {
+                keywords.put(keyword);
+            }
+        }
+        video.put("keywords", keywords);
+        video.put("shortDescription", firstChars(videoDetails.optString("shortDescription", ""), MAX_DESCRIPTION_CHARS));
+        video.put("isLive", videoDetails.optBoolean("isLive", false));
+        video.put("isLiveContent", videoDetails.optBoolean("isLiveContent", false));
+        video.put("isUpcoming", videoDetails.optBoolean("isUpcoming", false));
+        video.put("isPrivate", videoDetails.optBoolean("isPrivate", false));
+        if (videoDetails.has("isCrawlable")) {
+            video.put("isCrawlable", videoDetails.optBoolean("isCrawlable"));
+        }
+        return video;
+    }
+
+    /**
+     * @return If the video can be supplied: the server needs {@code isCrawlable} to tell if it is public,
+     *         and does not take a video without it.
+     */
+    static boolean canBeSupplied(JSONObject videoDetails) {
+        return videoDetails.opt("isCrawlable") instanceof Boolean;
+    }
+
+    /** The player response writes numbers as strings. */
+    private static Object number(JSONObject json, String key, Object fallback) {
+        Object value = json.opt(key);
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof String string) {
+            try {
+                return Long.parseLong(string.trim());
+            } catch (NumberFormatException ignored) {
+                // Not a number.
+            }
+        }
+        return fallback;
+    }
+
+    /** @return The first characters of the text, without half of a character that is made of two. */
+    static String firstChars(String text, int max) {
+        if (text.length() <= max) {
+            return text;
+        }
+        int end = max;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) {
+            end--;
+        }
+        return text.substring(0, end);
+    }
+
+    /**
+     * @return The body of a supply of a video: its details, the track the segments are from (null if the
+     *         video has none) and at most {@link #MAX_SEGMENTS} segments, made smaller than
+     *         {@link #MAX_BODY_BYTES} by keeping every k-th segment, or null if even a single segment is too large.
+     */
+    @Nullable
+    static byte[] supplyBody(String videoId, JSONObject videoDetails, @Nullable Track track,
+                             List<Segment> segments) throws JSONException {
+        JSONObject video = video(videoDetails);
+        List<Segment> kept = thin(segments, MAX_SEGMENTS);
+        while (true) {
+            byte[] body = encode(videoId, video, track, kept);
+            if (body.length <= MAX_BODY_BYTES) {
+                return body;
+            }
+            if (kept.size() <= 1) {
+                return null;
+            }
+            kept = thin(kept, kept.size() / 2);
+        }
+    }
+
+    private static byte[] encode(String videoId, JSONObject video, @Nullable Track track,
+                                 List<Segment> segments) throws JSONException {
+        JSONObject supply = new JSONObject();
+        supply.put("video", video);
+        if (track == null) {
+            supply.put("track", JSONObject.NULL);
+        } else {
+            supply.put("track", new JSONObject()
+                    .put("languageCode", track.languageCode())
+                    .put("kind", track.kind()));
+        }
+        JSONArray lines = new JSONArray();
+        for (Segment segment : segments) {
+            lines.put(new JSONArray().put(segment.startMs()).put(segment.text()));
+        }
+        supply.put("segments", lines);
+        return new JSONObject().put("videoId", videoId).put("supply", supply)
+                .toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** @return The body for a video that the player refuses, such as a private or removed one. */
+    static byte[] unavailableBody(String videoId) throws JSONException {
+        return new JSONObject().put("videoId", videoId)
+                .put("supply", new JSONObject().put("unavailable", true))
+                .toString().getBytes(StandardCharsets.UTF_8);
+    }
+}
