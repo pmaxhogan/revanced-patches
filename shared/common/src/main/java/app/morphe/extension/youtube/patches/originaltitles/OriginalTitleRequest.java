@@ -124,6 +124,7 @@ final class OriginalTitleRequest {
                                 // Not replaced if the titles were fetched again meanwhile.
                                 cache.replace(videoId, fetchedFuture, CompletableFuture.completedFuture(title));
                             }
+                            VantageAiTitles.start(videoId, deArrow);
                         } catch (DeArrowBrandingRequest.DeArrowException ex) {
                             // The DeArrow title is fetched again later,
                             // and the titles fetched before are used meanwhile.

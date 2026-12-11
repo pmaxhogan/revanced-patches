@@ -125,10 +125,15 @@ public class AiTitleGuardsTest {
                 "fetchPlayerTitle", "getOriginalIfFetched"}) {
             assertEquals(name, 0, count(method(request, name), "AiTitle"));
         }
-        // Only the hook after an answer of DeArrow, and the read of the title to show.
-        assertEquals(1, count(request, "VantageAiTitles.start("));
+        // Only the two hooks after an answer of DeArrow (the first one, and the one after it failed and was
+        // fetched again), and the read of the title to show.
+        assertEquals(2, count(request, "VantageAiTitles.start("));
         assertEquals(1, count(request, "VantageAiTitles.getIfReady("));
-        assertEquals(2, count(request, "VantageAiTitles."));
+        assertEquals(3, count(request, "VantageAiTitles."));
+        // The one of the fetch again is after the DeArrow answer, and not in the handler of its failure.
+        String fetch = method(request, "fetch");
+        assertTrue(fetch.indexOf("DeArrowBrandingRequest.fetchTitle(videoId)") < fetch.indexOf("VantageAiTitles.start(videoId, deArrow)"));
+        assertTrue(fetch.indexOf("VantageAiTitles.start(videoId, deArrow)") < fetch.indexOf("catch (DeArrowBrandingRequest.DeArrowException"));
         // After DeArrow answered and did not give a title, and not when its request failed.
         String fetchTitle = method(request, "fetchTitle");
         assertTrue(fetchTitle.indexOf("return deArrowTitle;") < fetchTitle.indexOf("VantageAiTitles.start(videoId, deArrow)"));
