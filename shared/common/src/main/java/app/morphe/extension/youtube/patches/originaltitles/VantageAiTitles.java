@@ -1,0 +1,257 @@
+package app.morphe.extension.youtube.patches.originaltitles;
+
+import androidx.annotation.Nullable;
+
+import java.io.IOException;
+
+import app.morphe.extension.shared.patches.LithoRelayoutPatch;
+import app.morphe.extension.shared.utils.Logger;
+import app.morphe.extension.shared.utils.Utils;
+import app.morphe.extension.youtube.patches.dearrow.DeArrowBrandingRequest;
+import app.morphe.extension.youtube.patches.dearrow.DeArrowBrandingRequest.DeArrowTitle;
+import app.vantage.extension.youtube.settings.VantageAiTitleSettings;
+
+/**
+ * Vantage-only. An optional fallback for the videos that DeArrow has no title for: a retitle server
+ * (one you run or were invited to) is asked for a title made from the transcript of the video, and the
+ * title replaces the one shown when the answer arrives. Kept out of the files of the original and DeArrow
+ * titles, so the delta over upstream is a few lines that call this class.
+ * <p>
+ * Off unless the setting is on and a server address is set, and then the only requests are the ones
+ * that follow an answer of DeArrow that had no title for the video. The first paint never waits for
+ * the server, and nothing the server does, including not answering, changes what is shown.
+ * <p>
+ * An AI title is not a DeArrow title and not the original title. It is only stored in {@link AiTitleStore}:
+ * it is never added to the DeArrow bookkeeping, never passed to the cache of the original titles,
+ * and the vote dialog neither shows it nor sends it, see {@link #isAiTitle(String, String)}.
+ */
+public final class VantageAiTitles {
+
+    /** Requests that run at the same time. */
+    private static final int MAX_IN_FLIGHT = 2;
+
+    /** Videos that wait for a request before the oldest of them is dropped. */
+    private static final int MAX_QUEUED = 24;
+
+    /** Time a video is left alone after its request failed in a way that is not the fault of the network. */
+    private static final long FAILED_RETRY_MILLISECONDS = 5 * 60 * 1000;
+
+    private static final AiTitleStore store = new AiTitleStore(System::currentTimeMillis, 1000);
+    private static final AiTitleBackoff backoff = new AiTitleBackoff(System::currentTimeMillis);
+    private static final AiTitleQueue queue = new AiTitleQueue(MAX_IN_FLIGHT, MAX_QUEUED);
+
+    private VantageAiTitles() {
+    }
+
+    /** The settings as typed, and checked, for one request. */
+    private record Settings(String baseUrl, String token) {
+        /** Compared with the settings the token was refused with. Never logged. */
+        String fingerprint() {
+            return baseUrl + '\n' + token;
+        }
+    }
+
+    @Nullable
+    private static Settings readSettings() {
+        if (!VantageAiTitleSettings.aiTitles.getValue()) {
+            return null;
+        }
+        String baseUrl = AiTitleProtocol.normalizeBaseUrl(VantageAiTitleSettings.aiTitlesServerUrl.getValue());
+        String token = AiTitleProtocol.normalizeToken(VantageAiTitleSettings.aiTitlesToken.getValue());
+        return baseUrl == null || token == null ? null : new Settings(baseUrl, token);
+    }
+
+    /**
+     * @return If a title is asked for: the setting is on and has a usable address, the video id is one,
+     *         and DeArrow answered without a title for the video and without deciding to keep its original title.
+     */
+    static boolean shouldAsk(boolean enabled, @Nullable String baseUrl, @Nullable String token,
+                             @Nullable String videoId, boolean deArrowHasTitle, boolean deArrowKeepsOriginal) {
+        return enabled && baseUrl != null && token != null && AiTitleProtocol.isVideoId(videoId)
+                && !deArrowHasTitle && !deArrowKeepsOriginal;
+    }
+
+    /**
+     * Called when DeArrow answered, and only then, without waiting for the server.
+     * Never throws, and does nothing if the setting is off or has no address.
+     */
+    static void start(String videoId, DeArrowTitle deArrow) {
+        try {
+            Settings settings = readSettings();
+            if (!shouldAsk(settings != null, settings == null ? null : settings.baseUrl(),
+                    settings == null ? null : settings.token(), videoId,
+                    deArrow.title() != null, deArrow.keepsOriginal())) {
+                return;
+            }
+            store.markEligible(videoId);
+            request(videoId, settings);
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "AI title: start failed", ex);
+        }
+    }
+
+    /**
+     * Asks for the title of a video that DeArrow has no title for, unless it is already known,
+     * the requests are paused, or the setting is off.
+     */
+    private static void request(String videoId, @Nullable Settings settings) {
+        if (settings == null || !backoff.canRequest(settings.fingerprint()) || !store.tryBeginRequest(videoId)) {
+            return;
+        }
+        String dropped = queue.offer(videoId);
+        if (dropped != null) {
+            // Asked about again when its title is next laid out.
+            store.release(dropped);
+            Logger.printDebug(() -> "AI title: dropped " + dropped + " from the full queue");
+        }
+        pump();
+    }
+
+    private static void pump() {
+        String videoId;
+        while ((videoId = queue.next()) != null) {
+            final String id = videoId;
+            try {
+                Utils.runOnBackgroundThread(() -> run(id));
+            } catch (RuntimeException ex) {
+                queue.finished();
+                store.release(id);
+                throw ex;
+            }
+        }
+    }
+
+    private static void run(String videoId) {
+        try {
+            Settings settings = readSettings();
+            if (settings == null || !backoff.canRequest(settings.fingerprint())) {
+                store.release(videoId);
+                return;
+            }
+            Logger.printInfo(() -> "AI title: asking for " + videoId);
+            AiTitleProtocol.Outcome outcome = AiTitleRequest.lookUp(settings.baseUrl(), settings.token(), videoId);
+            if (outcome.kind == AiTitleProtocol.Outcome.Kind.NOT_FOUND) {
+                if (!backoff.canRequest(settings.fingerprint())) {
+                    store.release(videoId);
+                    return;
+                }
+                outcome = AiTitleRequest.generate(settings.baseUrl(), settings.token(), videoId);
+            }
+            apply(videoId, settings, outcome);
+        } catch (IOException ex) {
+            // A timeout or a network error stops all the requests for a while, and changes nothing shown.
+            backoff.networkError();
+            store.release(videoId);
+            dropQueued();
+            Logger.printInfo(() -> "AI title: requests paused for "
+                    + AiTitleProtocol.DEFAULT_PAUSE_SECONDS + " seconds after " + ex.getClass().getSimpleName());
+        } catch (Exception ex) {
+            store.none(videoId, System.currentTimeMillis() + FAILED_RETRY_MILLISECONDS);
+            Logger.printInfo(() -> "AI title: failed for " + videoId, ex);
+        } finally {
+            queue.finished();
+            pump();
+            // The texts that were laid out while the title was pending are laid out again.
+            LithoRelayoutPatch.relayoutOutdatedTexts();
+        }
+    }
+
+    private static void apply(String videoId, Settings settings, AiTitleProtocol.Outcome outcome) {
+        switch (outcome.kind) {
+            case TITLE -> {
+                store.ready(videoId, outcome.title);
+                Logger.printInfo(() -> "AI title ready for " + videoId);
+            }
+            case NONE, LOOK_UP_LATER -> {
+                store.none(videoId, outcome.retryAtSeconds * 1000);
+                Logger.printInfo(() -> "AI title: none for " + videoId + ", not asked again before "
+                        + outcome.retryAtSeconds);
+            }
+            case UNAUTHORIZED -> {
+                backoff.unauthorized(settings.fingerprint());
+                store.release(videoId);
+                dropQueued();
+                Logger.printInfo(() -> "AI title: the server refused the token, stopped until the settings change");
+            }
+            case BACK_OFF -> {
+                backoff.pauseFor(outcome.pauseSeconds);
+                store.release(videoId);
+                dropQueued();
+                Logger.printInfo(() -> "AI title: requests paused for " + outcome.pauseSeconds + " seconds");
+            }
+            default -> {
+                store.none(videoId, System.currentTimeMillis() + FAILED_RETRY_MILLISECONDS);
+                Logger.printInfo(() -> "AI title: no usable answer for " + videoId);
+            }
+        }
+    }
+
+    /** The videos that waited are asked about when their titles are next laid out. */
+    private static void dropQueued() {
+        for (String videoId : queue.clear()) {
+            store.release(videoId);
+        }
+    }
+
+    /**
+     * @return If the AI title of the video is being asked for, so the texts of the video are laid out again
+     *         when the answer arrives.
+     */
+    static boolean isPending(String videoId) {
+        try {
+            return VantageAiTitleSettings.aiTitles.getValue() && store.isPending(videoId);
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Starts asking again for a video that was left unasked, such as when the requests were paused, if it
+     * can be asked for now. Never waits for the server.
+     *
+     * @param currentTitle The title that is shown without the AI title, or null.
+     * @return The AI title of the video, or null if there is none yet, the setting is off,
+     *         or the title shown is a DeArrow title, such as after a vote, which always comes first.
+     */
+    @Nullable
+    static String getIfReady(String videoId, @Nullable String currentTitle) {
+        try {
+            Settings settings = readSettings();
+            if (settings == null) {
+                return null;
+            }
+            String title = store.getReady(videoId);
+            if (title == null) {
+                if (store.canRequest(videoId)) {
+                    request(videoId, settings);
+                }
+                return null;
+            }
+            return currentTitle != null && DeArrowBrandingRequest.isDeArrowTitle(currentTitle.trim()) ? null : title;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    /**
+     * @return If the text is an AI title that is shown, which gets the AI marker. A DeArrow title is never one.
+     */
+    static boolean isAiText(@Nullable String title) {
+        try {
+            return title != null && VantageAiTitleSettings.aiTitles.getValue()
+                    && store.isAiText(title) && !DeArrowBrandingRequest.isDeArrowTitle(title.trim());
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    /**
+     * Called by the vote request of DeArrow. An AI title is not the original title of a video,
+     * so it is never submitted as one.
+     *
+     * @return If the title is the AI title of the video.
+     */
+    public static boolean isAiTitle(@Nullable String videoId, @Nullable String title) {
+        return store.isAiTitle(videoId, title);
+    }
+}
