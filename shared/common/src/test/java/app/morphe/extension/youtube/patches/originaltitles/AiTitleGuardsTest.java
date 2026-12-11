@@ -221,6 +221,9 @@ public class AiTitleGuardsTest {
                 "OkHttpURLConnection", "URLConnection"}) {
             assertEquals(forbidden, 0, count(supplier, forbidden));
         }
+        // The limits are kept, by the preferences of the app, without a setting.
+        assertEquals(1, count(supplier, "new AiSupplyLimitsStore()"));
+        assertEquals(1, count(source("originaltitles/AiSupplyLimitsStore.java"), "getSharedPreferences("));
         assertEquals(1, count(supplier, "AiYouTubeHttp.post("));
         assertEquals(1, count(supplier, "AiYouTubeHttp.get("));
         String http = source("originaltitles/AiYouTubeHttp.java");

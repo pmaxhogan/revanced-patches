@@ -35,7 +35,7 @@ final class AiTranscriptSupplier {
     private static final String PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
 
     private static final AiSupplyLimits limits = new AiSupplyLimits(System::currentTimeMillis,
-            ZoneId.systemDefault(), AiSupplyLimits.DEFAULT_DAILY_CAP);
+            ZoneId.systemDefault(), AiSupplyLimits.DEFAULT_DAILY_CAP, new AiSupplyLimitsStore());
 
     private static final Object lock = new Object();
     private static final ArrayDeque<String> queued = new ArrayDeque<>();

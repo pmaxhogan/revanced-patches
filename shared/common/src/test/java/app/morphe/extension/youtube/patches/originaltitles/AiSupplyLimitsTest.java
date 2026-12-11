@@ -122,4 +122,134 @@ public class AiSupplyLimitsTest {
         limits.botCheck();
         assertEquals(Verdict.BOT_PAUSED, limits.check());
     }
+
+    /** A store that is kept as long as the test, as the preferences of the app are after the process is killed. */
+    private static final class MemoryStore implements AiSupplyLimits.Store {
+        AiSupplyLimits.State kept;
+        int loads;
+        int saves;
+        boolean failing;
+
+        @Override
+        public AiSupplyLimits.State load() {
+            loads++;
+            if (failing) {
+                throw new IllegalStateException("no disk");
+            }
+            return kept;
+        }
+
+        @Override
+        public void save(AiSupplyLimits.State state) {
+            saves++;
+            if (failing) {
+                throw new IllegalStateException("no disk");
+            }
+            kept = state;
+        }
+    }
+
+    private AiSupplyLimits restarted(MemoryStore store, int dailyCap) {
+        return new AiSupplyLimits(now::get, ZoneOffset.UTC, dailyCap, store);
+    }
+
+    @Test
+    public void aBotPauseGoesOnAfterTheProcessWasKilledAndTheNextOneIsLonger() {
+        MemoryStore store = new MemoryStore();
+        AiSupplyLimits first = restarted(store, 300);
+        first.botCheck();
+        now.addAndGet(10 * MINUTE);
+
+        AiSupplyLimits second = restarted(store, 300);
+        assertEquals(Verdict.BOT_PAUSED, second.check());
+        assertEquals(20 * MINUTE, second.botPauseRemainingMillis());
+        now.addAndGet(20 * MINUTE);
+        assertEquals(Verdict.GO, second.check());
+
+        // The second bot check after a restart is the second of the streak: twice as long.
+        AiSupplyLimits third = restarted(store, 300);
+        third.botCheck();
+        assertEquals(60 * MINUTE, third.botPauseRemainingMillis());
+        AiSupplyLimits fourth = restarted(store, 300);
+        assertEquals(Verdict.BOT_PAUSED, fourth.check());
+        assertEquals(60 * MINUTE, fourth.botPauseRemainingMillis());
+        // A read that worked ends the streak, and that is kept too.
+        now.addAndGet(60 * MINUTE);
+        fourth.readSucceeded();
+        AiSupplyLimits fifth = restarted(store, 300);
+        fifth.botCheck();
+        assertEquals(30 * MINUTE, fifth.botPauseRemainingMillis());
+    }
+
+    @Test
+    public void theCountOfTheDayGoesOnAfterARestartAndStartsOverTheNextDay() {
+        MemoryStore store = new MemoryStore();
+        AiSupplyLimits first = restarted(store, 3);
+        first.recordRead();
+        now.addAndGet(3_000);
+        first.recordRead();
+        now.addAndGet(3_000);
+
+        AiSupplyLimits second = restarted(store, 3);
+        assertEquals(2, second.readToday());
+        assertEquals(Verdict.GO, second.check());
+        second.recordRead();
+        now.addAndGet(3_000);
+        AiSupplyLimits third = restarted(store, 3);
+        assertEquals(3, third.readToday());
+        assertEquals(Verdict.DAILY_CAP, third.check());
+
+        // After midnight, and after another restart.
+        now.addAndGet(13 * HOUR);
+        AiSupplyLimits fourth = restarted(store, 3);
+        assertEquals(Verdict.GO, fourth.check());
+        assertEquals(0, fourth.readToday());
+    }
+
+    @Test
+    public void nothingIsReadUntilTheLimitsAreUsedAndAChangeIsKeptWhenItHappens() {
+        MemoryStore store = new MemoryStore();
+        AiSupplyLimits limits = restarted(store, 300);
+        assertEquals(0, store.loads);
+        limits.check();
+        limits.check();
+        assertEquals(1, store.loads);
+        assertEquals(0, store.saves);
+        limits.recordRead();
+        assertEquals(1, store.saves);
+        // A read that worked changes nothing when there was no bot check.
+        limits.readSucceeded();
+        assertEquals(1, store.saves);
+        limits.botCheck();
+        assertEquals(2, store.saves);
+        // A bot check while the pause lasts is no change.
+        limits.botCheck();
+        assertEquals(2, store.saves);
+    }
+
+    @Test
+    public void aStateThatIsNotPossibleIsNotTrusted() {
+        MemoryStore store = new MemoryStore();
+        // A pause of days, as if the clock was changed, and a count that is negative.
+        store.kept = new AiSupplyLimits.State(NOON + 100 * HOUR, 100 * HOUR, 0, -5);
+        AiSupplyLimits limits = restarted(store, 300);
+        assertEquals(Verdict.BOT_PAUSED, limits.check());
+        assertEquals(6 * HOUR, limits.botPauseRemainingMillis());
+        assertEquals(0, limits.readToday());
+    }
+
+    @Test
+    public void limitsThatCannotBeKeptAreThoseOfTheProcess() {
+        MemoryStore store = new MemoryStore();
+        store.failing = true;
+        AiSupplyLimits limits = restarted(store, 2);
+        assertEquals(Verdict.GO, limits.check());
+        limits.recordRead();
+        now.addAndGet(3_000);
+        limits.recordRead();
+        now.addAndGet(3_000);
+        assertEquals(Verdict.DAILY_CAP, limits.check());
+        limits.botCheck();
+        assertEquals(Verdict.BOT_PAUSED, limits.check());
+    }
 }
