@@ -280,6 +280,8 @@ final class AiTranscript {
         }
         video.put("keywords", keywords);
         video.put("shortDescription", firstChars(videoDetails.optString("shortDescription", ""), MAX_DESCRIPTION_CHARS));
+        // The string the player response has for the uploads of music, else null.
+        video.put("musicVideoType", videoDetails.opt("musicVideoType") instanceof String type ? type : JSONObject.NULL);
         video.put("isLive", videoDetails.optBoolean("isLive", false));
         video.put("isLiveContent", videoDetails.optBoolean("isLiveContent", false));
         video.put("isUpcoming", videoDetails.optBoolean("isUpcoming", false));

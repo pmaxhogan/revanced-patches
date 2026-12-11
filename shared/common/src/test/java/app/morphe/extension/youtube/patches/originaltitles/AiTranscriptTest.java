@@ -198,7 +198,8 @@ public class AiTranscriptTest {
         return new JSONObject("{\"videoId\":\"aircAruvnKk\",\"title\":\"But what is a neural network?\","
                 + "\"author\":\"3Blue1Brown\",\"channelId\":\"UCYO_jab_esuFRV4b17AJtAw\",\"lengthSeconds\":\"1118\","
                 + "\"viewCount\":\"20000000\",\"keywords\":[\"neural network\",\"\"],\"shortDescription\":\"first\","
-                + "\"isCrawlable\":true,\"isLiveContent\":false,\"extra\":\"ignored\"}");
+                + "\"isCrawlable\":true,\"isLiveContent\":false,\"musicVideoType\":\"MUSIC_VIDEO_TYPE_OMV\","
+                + "\"extra\":\"ignored\"}");
     }
 
     @Test
@@ -222,6 +223,7 @@ public class AiTranscriptTest {
         assertFalse(video.getBoolean("isUpcoming"));
         assertFalse(video.getBoolean("isPrivate"));
         assertTrue(video.getBoolean("isCrawlable"));
+        assertEquals("MUSIC_VIDEO_TYPE_OMV", video.getString("musicVideoType"));
         assertFalse(video.has("extra"));
         assertEquals("en", supply.getJSONObject("track").getString("languageCode"));
         assertEquals("asr", supply.getJSONObject("track").getString("kind"));
@@ -265,6 +267,10 @@ public class AiTranscriptTest {
         JSONObject bare = new JSONObject("{\"title\":\"t\",\"author\":\"a\",\"channelId\":\"c\",\"lengthSeconds\":\"5\"}");
         JSONObject video = AiTranscript.video(bare);
         assertFalse(video.has("isCrawlable"));
+        // Not a music upload.
+        assertTrue(video.has("musicVideoType"));
+        assertTrue(video.isNull("musicVideoType"));
+        assertTrue(AiTranscript.video(new JSONObject("{\"musicVideoType\":5}")).isNull("musicVideoType"));
         assertTrue(video.isNull("viewCount"));
         assertTrue(video.has("viewCount"));
         // A number that is a number is copied too.
