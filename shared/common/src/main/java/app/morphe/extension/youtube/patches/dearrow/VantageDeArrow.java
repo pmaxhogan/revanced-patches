@@ -23,15 +23,32 @@ public final class VantageDeArrow {
     private static final Set<String> keepsOriginalVideos = Collections.newSetFromMap(
             Collections.synchronizedMap(Utils.createSizeRestrictedMap(1000)));
 
+    /**
+     * Videos that DeArrow gave an answer for, an answer that it has no data for the video too. A failure
+     * of the request, or an answer that is not JSON, is not one: DeArrow has not said then that it
+     * has no title for the video.
+     */
+    private static final Set<String> answeredVideos = Collections.newSetFromMap(
+            Collections.synchronizedMap(Utils.createSizeRestrictedMap(1000, true)));
+
     private VantageDeArrow() {
     }
 
     /**
-     * Called when the branding of a video is parsed.
+     * @return If DeArrow answered for the video, so that it is known that it has no title if it gave none.
+     */
+    public static boolean wasAnswered(String videoId) {
+        return answeredVideos.contains(videoId);
+    }
+
+    /**
+     * Called when DeArrow answered for a video: its branding was parsed, or it has none (a 404).
+     * Clears what an earlier answer said.
      *
      * @param titles The submitted titles, or null if the video has no branding.
      */
     static void noteSubmissions(String videoId, @Nullable JSONArray titles) {
+        answeredVideos.add(videoId);
         if (keepsOriginal(titles)) {
             keepsOriginalVideos.add(videoId);
         } else {

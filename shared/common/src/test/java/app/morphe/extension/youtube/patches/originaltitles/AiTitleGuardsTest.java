@@ -59,21 +59,42 @@ public class AiTitleGuardsTest {
     @Test
     public void asksOnlyWhenDeArrowAnsweredWithoutATitle() {
         final String url = "https://retitle.example.com";
-        assertTrue(VantageAiTitles.shouldAsk(true, url, "", "dQw4w9WgXcQ", false, false));
-        assertTrue(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", false, false));
+        assertTrue(VantageAiTitles.shouldAsk(true, url, "", "dQw4w9WgXcQ", true, false, false));
+        assertTrue(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", true, false, false));
         // A community title exists, or the community decided to keep the original title.
-        assertFalse(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", true, false));
-        assertFalse(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", false, true));
-        assertFalse(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", true, true));
+        assertFalse(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", true, true, false));
+        assertFalse(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", true, false, true));
+        assertFalse(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", true, true, true));
+    }
+
+    @Test
+    public void aFailureOfDeArrowIsNotAnAnswerThatItHasNoTitle() throws Exception {
+        final String url = "https://retitle.example.com";
+        assertFalse(VantageAiTitles.shouldAsk(true, url, "token", "dQw4w9WgXcQ", false, false, false));
+        // Only an answer is noted: the one that has branding, and the 404 that has none, and nothing else.
+        String request = source("dearrow/DeArrowBrandingRequest.java");
+        assertEquals(2, count(request, "VantageDeArrow."));
+        String fetch = method(request, "fetchBranding");
+        String notFound = fetch.substring(fetch.indexOf("responseCode == 404"), fetch.indexOf("responseCode != Requester"));
+        assertEquals(1, count(notFound, "VantageDeArrow.noteSubmissions(videoId, null)"));
+        assertTrue(fetch.indexOf("Requester.parseJSONObject(connection)") < fetch.indexOf("VantageDeArrow.noteSubmissions(videoId, branding"));
+        // And the AI request asks the answer, before anything else of DeArrow is looked at.
+        assertEquals(1, count(method(source("originaltitles/VantageAiTitles.java"), "start"), "VantageDeArrow.wasAnswered(videoId)"));
+    }
+
+    @Test
+    public void aSupplyThatTheServerRefusedWaitsHoursAndANormalFailureMinutes() {
+        assertEquals(6 * 60 * 60 * 1000L, VantageAiTitles.failedRetryMilliseconds(true));
+        assertEquals(5 * 60 * 1000L, VantageAiTitles.failedRetryMilliseconds(false));
     }
 
     @Test
     public void asksNothingWhileOffOrWithoutAUsableAddress() {
-        assertFalse(VantageAiTitles.shouldAsk(false, "https://retitle.example.com", "", "dQw4w9WgXcQ", false, false));
-        assertFalse(VantageAiTitles.shouldAsk(true, null, "", "dQw4w9WgXcQ", false, false));
-        assertFalse(VantageAiTitles.shouldAsk(true, "https://retitle.example.com", null, "dQw4w9WgXcQ", false, false));
-        assertFalse(VantageAiTitles.shouldAsk(true, "https://retitle.example.com", "", "not a video id", false, false));
-        assertFalse(VantageAiTitles.shouldAsk(true, "https://retitle.example.com", "", null, false, false));
+        assertFalse(VantageAiTitles.shouldAsk(false, "https://retitle.example.com", "", "dQw4w9WgXcQ", true, false, false));
+        assertFalse(VantageAiTitles.shouldAsk(true, null, "", "dQw4w9WgXcQ", true, false, false));
+        assertFalse(VantageAiTitles.shouldAsk(true, "https://retitle.example.com", null, "dQw4w9WgXcQ", true, false, false));
+        assertFalse(VantageAiTitles.shouldAsk(true, "https://retitle.example.com", "", "not a video id", true, false, false));
+        assertFalse(VantageAiTitles.shouldAsk(true, "https://retitle.example.com", "", null, true, false, false));
         // The settings checks are what produce a null address.
         assertEquals(null, AiTitleProtocol.normalizeBaseUrl(""));
     }
@@ -97,7 +118,7 @@ public class AiTitleGuardsTest {
     @Test
     public void deArrowBookkeepingNeverSeesAiTitles() throws Exception {
         assertEquals(0, count(source("dearrow/DeArrowBrandingRequest.java"), "AiTitle"));
-        assertEquals(1, count(source("dearrow/DeArrowBrandingRequest.java"), "VantageDeArrow."));
+        assertEquals(2, count(source("dearrow/DeArrowBrandingRequest.java"), "VantageDeArrow."));
         assertEquals(0, count(source("dearrow/VantageDeArrow.java"), "AiTitle"));
         assertEquals(0, count(source("dearrow/DeArrowTitleIcon.java"), "AiTitle"));
         assertEquals(0, count(source("dearrow/DeArrowVoteDialog.java"), "AiTitle"));
@@ -194,6 +215,23 @@ public class AiTitleGuardsTest {
         String supplier = source("originaltitles/AiTranscriptSupplier.java");
         // No account, cookie or token goes to YouTube.
         assertEquals(0, count(supplier, "AuthUtils"));
+        // The two reads do not go through the connection of the app, which sends the cookies of the
+        // cookie handler of the app to every address, but through a client that has no way to.
+        for (String forbidden : new String[]{"Requester", "HttpURLConnection", "openConnection", "CookieHandler",
+                "OkHttpURLConnection", "URLConnection"}) {
+            assertEquals(forbidden, 0, count(supplier, forbidden));
+        }
+        assertEquals(1, count(supplier, "AiYouTubeHttp.post("));
+        assertEquals(1, count(supplier, "AiYouTubeHttp.get("));
+        String http = source("originaltitles/AiYouTubeHttp.java");
+        assertEquals(1, count(http, "CookieJar.NO_COOKIES"));
+        assertEquals(1, count(http, "followRedirects(false)"));
+        assertEquals(1, count(http, "followSslRedirects(false)"));
+        assertEquals(1, count(http, ".addNetworkInterceptor(CREDENTIAL_GUARD).build()"));
+        for (String forbidden : new String[]{"Requester", "CookieHandler", "OkHttpURLConnection", "AuthUtils",
+                "SYSTEM_COOKIES", "CLEARTEXT", "cookieJar(new", "JavaNetCookieJar"}) {
+            assertEquals(forbidden, 0, count(http, forbidden));
+        }
         assertEquals(0, count(supplier, "\"Cookie\""));
         assertEquals(0, count(supplier, "\"Authorization\""));
         assertEquals(0, count(supplier, "Bearer"));

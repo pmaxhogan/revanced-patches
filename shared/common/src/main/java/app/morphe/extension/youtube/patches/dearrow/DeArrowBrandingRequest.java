@@ -261,6 +261,7 @@ public final class DeArrowBrandingRequest {
 
         // No video with the hash prefix has DeArrow data.
         if (responseCode == 404) {
+            VantageDeArrow.noteSubmissions(videoId, null);
             return Branding.NONE;
         }
         if (responseCode != Requester.HTTP_STATUS_CODE_SUCCESS) {

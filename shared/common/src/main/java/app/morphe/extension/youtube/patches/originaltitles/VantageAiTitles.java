@@ -39,6 +39,18 @@ public final class VantageAiTitles {
     /** Time a video is left alone after its request failed in a way that is not the fault of the network. */
     private static final long FAILED_RETRY_MILLISECONDS = 5 * 60 * 1000;
 
+    /** Time a video is left alone when the server refused its supply of captions, as the same body would be refused again. */
+    private static final long SUPPLY_REFUSED_RETRY_MILLISECONDS = 6 * 60 * 60 * 1000;
+
+    /**
+     * @param supplied If the answer is to a supply of captions.
+     * @return The time a video is left alone after an answer that is not usable. A supply that is refused is
+     *         not read from YouTube and sent again for every layout of the title, so it waits much longer.
+     */
+    static long failedRetryMilliseconds(boolean supplied) {
+        return supplied ? SUPPLY_REFUSED_RETRY_MILLISECONDS : FAILED_RETRY_MILLISECONDS;
+    }
+
     /** Times a video is looked up again by a timer, after the server said it is not ready. */
     private static final int MAX_LOOK_UPS_AGAIN = 3;
 
@@ -128,11 +140,13 @@ public final class VantageAiTitles {
     /**
      * @return If a title is asked for: the setting is on and has a usable address, the video id is one,
      *         and DeArrow answered without a title for the video and without deciding to keep its original title.
+     *         A request to DeArrow that failed, or an answer that was not understood, is not an answer.
      */
     static boolean shouldAsk(boolean enabled, @Nullable String baseUrl, @Nullable String token,
-                             @Nullable String videoId, boolean deArrowHasTitle, boolean deArrowKeepsOriginal) {
+                             @Nullable String videoId, boolean deArrowAnswered, boolean deArrowHasTitle,
+                             boolean deArrowKeepsOriginal) {
         return enabled && baseUrl != null && token != null && AiTitleProtocol.isVideoId(videoId)
-                && !deArrowHasTitle && !deArrowKeepsOriginal;
+                && deArrowAnswered && !deArrowHasTitle && !deArrowKeepsOriginal;
     }
 
     /**
@@ -143,7 +157,7 @@ public final class VantageAiTitles {
         try {
             Settings settings = readSettings();
             if (!shouldAsk(settings != null, settings == null ? null : settings.baseUrl(),
-                    settings == null ? null : settings.token(), videoId,
+                    settings == null ? null : settings.token(), videoId, VantageDeArrow.wasAnswered(videoId),
                     deArrow.title() != null, VantageDeArrow.keepsOriginal(videoId))) {
                 return;
             }
@@ -271,7 +285,7 @@ public final class VantageAiTitles {
                 Logger.printInfo(() -> "AI title: requests paused for " + outcome.pauseSeconds + " seconds");
             }
             default -> {
-                store.none(videoId, System.currentTimeMillis() + FAILED_RETRY_MILLISECONDS);
+                store.none(videoId, System.currentTimeMillis() + failedRetryMilliseconds(supplied));
                 Logger.printInfo(() -> "AI title: no usable answer for " + videoId);
             }
         }

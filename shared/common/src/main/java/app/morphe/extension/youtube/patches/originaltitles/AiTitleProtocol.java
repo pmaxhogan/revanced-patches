@@ -306,7 +306,8 @@ final class AiTitleProtocol {
     /**
      * @param status Response code of {@code POST /v1/titles} that carried captions. The answers are those of
      *               {@link #parseGenerate}, and a 403 is a token that may not supply.
-     *               The 400 and 413 answers are not retried: the same body would be refused again.
+     *               The 400 and 413 answers, and any other 403, are {@link Outcome.Kind#FAILED}: the same body
+     *               would be refused again, so the video is left alone for hours and not read again.
      */
     static Outcome parseSupply(int status, @Nullable String body, @Nullable String retryAfter, long nowSeconds) {
         if (status == 403) {

@@ -30,6 +30,23 @@ public class VantageDeArrowTest {
     }
 
     @Test
+    public void aVideoIsAnsweredOnlyWhenDeArrowGaveAnAnswerForIt() throws Exception {
+        assertFalse(VantageDeArrow.wasAnswered("neverAsked1"));
+        // The branding was parsed, or DeArrow has none (a 404 or a video that is not in the answer).
+        VantageDeArrow.noteSubmissions("answered001", new JSONArray("[]"));
+        VantageDeArrow.noteSubmissions("answered002", null);
+        assertTrue(VantageDeArrow.wasAnswered("answered001"));
+        assertTrue(VantageDeArrow.wasAnswered("answered002"));
+        assertFalse(VantageDeArrow.wasAnswered("neverAsked1"));
+        // The 404 of a video that kept its original title before clears that.
+        VantageDeArrow.noteSubmissions("answered003", new JSONArray("[{\"title\":\"x\",\"original\":true}]"));
+        assertTrue(VantageDeArrow.keepsOriginal("answered003"));
+        VantageDeArrow.noteSubmissions("answered003", null);
+        assertFalse(VantageDeArrow.keepsOriginal("answered003"));
+        assertTrue(VantageDeArrow.wasAnswered("answered003"));
+    }
+
+    @Test
     public void keptOriginalIsRememberedByVideoUntilTheNextAnswer() throws Exception {
         VantageDeArrow.noteSubmissions("keptVideo1", new JSONArray("[{\"title\":\"x\",\"original\":true,\"votes\":2}]"));
         assertTrue(VantageDeArrow.keepsOriginal("keptVideo1"));
