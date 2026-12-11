@@ -37,6 +37,25 @@ public class AiTranscriptTest {
     }
 
     @Test
+    public void thePlayerRequestIsTheOneOfTheServerAndCarriesNoAccount() throws Exception {
+        JSONObject body = new JSONObject(new String(AiTranscript.playerRequestBody("aircAruvnKk"), StandardCharsets.UTF_8));
+        JSONObject client = body.getJSONObject("context").getJSONObject("client");
+        assertEquals("ANDROID", client.getString("clientName"));
+        assertEquals("21.26.364", client.getString("clientVersion"));
+        assertEquals(30, client.getInt("androidSdkVersion"));
+        assertEquals("Android", client.getString("osName"));
+        assertEquals("11", client.getString("osVersion"));
+        assertEquals("en", client.getString("hl"));
+        assertEquals("US", client.getString("gl"));
+        assertEquals("aircAruvnKk", body.getString("videoId"));
+        assertTrue(body.getBoolean("contentCheckOk"));
+        assertTrue(body.getBoolean("racyCheckOk"));
+        assertEquals(4, body.length());
+        assertEquals("3", AiTranscript.CLIENT_HEADER_NAME);
+        assertEquals("com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip", AiTranscript.USER_AGENT);
+    }
+
+    @Test
     public void tracksAreReadFromThePlayerResponse() throws Exception {
         JSONObject player = new JSONObject(playerWithTracks(
                 track("https://www.youtube.com/api/timedtext?v=a&lang=en", "en", false),

@@ -27,6 +27,33 @@ final class AiTranscript {
 
     static final int MAX_DESCRIPTION_CHARS = 500;
 
+    /**
+     * The player client of the request, the same as the one of the titles server, which is the one measured
+     * to answer with the captions of a video and with {@code isCrawlable}. Both are read signed out.
+     */
+    static final String CLIENT_NAME = "ANDROID";
+    static final String CLIENT_VERSION = "21.26.364";
+    static final String CLIENT_HEADER_NAME = "3";
+    static final String USER_AGENT = "com.google.android.youtube/" + CLIENT_VERSION + " (Linux; U; Android 11) gzip";
+
+    /** @return The body of the player request of a video. */
+    static byte[] playerRequestBody(String videoId) throws JSONException {
+        JSONObject client = new JSONObject()
+                .put("clientName", CLIENT_NAME)
+                .put("clientVersion", CLIENT_VERSION)
+                .put("androidSdkVersion", 30)
+                .put("osName", "Android")
+                .put("osVersion", "11")
+                .put("hl", "en")
+                .put("gl", "US");
+        return new JSONObject()
+                .put("context", new JSONObject().put("client", client))
+                .put("videoId", videoId)
+                .put("contentCheckOk", true)
+                .put("racyCheckOk", true)
+                .toString().getBytes(StandardCharsets.UTF_8);
+    }
+
     private AiTranscript() {
     }
 

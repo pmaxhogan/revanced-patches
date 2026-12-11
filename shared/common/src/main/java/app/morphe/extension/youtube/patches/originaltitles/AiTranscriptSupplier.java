@@ -42,8 +42,6 @@ final class AiTranscriptSupplier {
     private static final int MAX_QUEUED = 24;
 
     private static final String PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
-    private static final String USER_AGENT =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 
     private static final AiSupplyLimits limits = new AiSupplyLimits(System::currentTimeMillis,
             ZoneId.systemDefault(), AiSupplyLimits.DEFAULT_DAILY_CAP);
@@ -61,7 +59,7 @@ final class AiTranscriptSupplier {
      * Time a video is left alone when YouTube refuses it for a reason that says nothing about the video,
      * or the server cannot be given what it needs of it.
      */
-    private static final long LEAVE_ALONE_SECONDS = 3 * 60 * 60;
+    private static final long LEAVE_ALONE_SECONDS = 6 * 60 * 60;
 
     /** What reading a video came to. */
     private sealed interface Read permits Supply, BotCheck, LeaveAlone, Failed {
@@ -272,14 +270,11 @@ final class AiTranscriptSupplier {
             connection.setConnectTimeout(CONNECT_TIMEOUT_MILLISECONDS);
             connection.setReadTimeout(READ_TIMEOUT_MILLISECONDS);
             connection.setRequestProperty("Content-Type", "application/json");
-            connection.setRequestProperty("User-Agent", "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip");
-            connection.setRequestProperty("X-YouTube-Client-Name", "3");
-            connection.setRequestProperty("X-YouTube-Client-Version", "20.10.38");
+            connection.setRequestProperty("User-Agent", AiTranscript.USER_AGENT);
+            connection.setRequestProperty("X-YouTube-Client-Name", AiTranscript.CLIENT_HEADER_NAME);
+            connection.setRequestProperty("X-YouTube-Client-Version", AiTranscript.CLIENT_VERSION);
             connection.setDoOutput(true);
-            byte[] request = new JSONObject()
-                    .put("context", new JSONObject().put("client", new JSONObject()
-                            .put("clientName", "ANDROID").put("clientVersion", "20.10.38")))
-                    .put("videoId", videoId).toString().getBytes(StandardCharsets.UTF_8);
+            byte[] request = AiTranscript.playerRequestBody(videoId);
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(request);
             }
@@ -341,7 +336,7 @@ final class AiTranscriptSupplier {
         try {
             connection.setConnectTimeout(CONNECT_TIMEOUT_MILLISECONDS);
             connection.setReadTimeout(READ_TIMEOUT_MILLISECONDS);
-            connection.setRequestProperty("User-Agent", USER_AGENT);
+            connection.setRequestProperty("User-Agent", AiTranscript.USER_AGENT);
             final int status = connection.getResponseCode();
             if (status != 200) {
                 throw new IOException("Unexpected response status: " + status);
