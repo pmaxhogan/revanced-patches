@@ -177,6 +177,8 @@ final class OriginalTitleRequest {
     static String getIfAvailable(String videoId, @Nullable String shownTitle) {
         CompletableFuture<String> future = fetch(videoId);
         String title = future.getNow(null);
+        String aiTitle = future.isDone() ? VantageAiTitles.getIfReady(videoId, title) : null;
+        if (aiTitle != null) return aiTitle;
         // This cache stores the selected replacement globally. A null completed result means
         // DeArrow has no title; clean the shown title without changing crowdsourced titles.
         return title == null && future.isDone() && RestoreOriginalTitlesPatch.CLEAN_UP_TITLES
@@ -261,6 +263,7 @@ final class OriginalTitleRequest {
                 if (deArrowTitle != null) {
                     return deArrowTitle;
                 }
+                VantageAiTitles.start(videoId, deArrow);
             } catch (DeArrowBrandingRequest.DeArrowException ex) {
                 // The DeArrow title is fetched again later, and the original title is used meanwhile.
                 retryTimes.put(videoId, System.currentTimeMillis() + FAILED_FETCH_RETRY_MILLISECONDS);

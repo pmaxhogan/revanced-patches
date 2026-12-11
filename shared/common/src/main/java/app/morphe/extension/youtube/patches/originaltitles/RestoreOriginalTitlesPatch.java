@@ -725,7 +725,7 @@ public final class RestoreOriginalTitlesPatch {
             if (length == 0) {
                 return translatedText;
             }
-            if (markerStart < 0 && DeArrowTitleIcon.isShown(trimmedText)) {
+            if (markerStart < 0 && (DeArrowTitleIcon.isShown(trimmedText) || AiTitleMarker.isShown(trimmedText))) {
                 // The title was replaced when the element was parsed.
                 return titleText(translatedText, translatedText.toString(), null);
             }
@@ -803,18 +803,18 @@ public final class RestoreOriginalTitlesPatch {
             final boolean loading = originalTitle == null;
             if (loading) {
                 if (!OriginalTitleRequest.isPending(videoId)) {
-                    return translatedText;
+                    return AiTitleMarker.withPending(translatedText, videoId);
                 }
                 originalTitle = LOADING_TITLE.get();
                 relayoutWhenFetched(OriginalTitleRequest.fetch(videoId));
             }
-            if (originalTitle.trim().equals(translatedTitle.trim())) {
-                return translatedText;
+            if (originalTitle.trim().equals(translatedTitle.trim()) && !AiTitleMarker.isShown(originalTitle)) {
+                return AiTitleMarker.withPending(translatedText, videoId);
             }
 
             return loading
                     ? spannedText(translatedText, originalTitle, new LoadingTitleSpan(videoId))
-                    : titleText(translatedText, originalTitle, null);
+                    : titleText(translatedText, originalTitle, AiTitleMarker.pendingSpan(videoId));
         } catch (Exception ex) {
             Logger.printException(() -> "onLithoTextLoaded failure", ex);
         }
@@ -828,6 +828,9 @@ public final class RestoreOriginalTitlesPatch {
      */
     private static SpannableString titleText(CharSequence text, String title,
                                              @Nullable LithoRelayoutPatch.RelayoutSpan relayoutSpan) {
+        if (AiTitleMarker.isShown(title)) {
+            return spannedText(text, AiTitleMarker.addMarker(title.trim()), relayoutSpan);
+        }
         String videoId = DeArrowBrandingRequest.getVideoIdOfTitle(title.trim());
         if (videoId == null && text instanceof Spanned spanned) {
             VotedTitleSpan[] spans = spanned.getSpans(0, text.length(), VotedTitleSpan.class);
@@ -929,7 +932,7 @@ public final class RestoreOriginalTitlesPatch {
             // Reused views can still show the loading title or a DeArrow title.
             final boolean showsTitle = !translatedTitleText.isEmpty()
                     && !translatedTitleText.equals(LOADING_TITLE.get())
-                    && !DeArrowTitleIcon.hasIcon(translatedTitle);
+                    && !DeArrowTitleIcon.hasIcon(translatedTitle) && !AiTitleMarker.hasMarker(translatedTitle);
             if (showsTitle) {
                 putTranslatedTitle(translatedTitleText, Collections.emptySet(), videoId);
             }

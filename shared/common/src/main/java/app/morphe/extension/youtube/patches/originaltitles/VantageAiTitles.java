@@ -9,6 +9,7 @@ import app.morphe.extension.shared.utils.Logger;
 import app.morphe.extension.shared.utils.Utils;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowBrandingRequest;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowBrandingRequest.DeArrowTitle;
+import app.morphe.extension.youtube.patches.dearrow.VantageDeArrow;
 import app.vantage.extension.youtube.settings.VantageAiTitleSettings;
 
 /**
@@ -51,9 +52,28 @@ public final class VantageAiTitles {
         }
     }
 
+    /**
+     * Set if the settings cannot be read, such as when this class is in an app that was patched without
+     * the patch of the settings. The fallback is then off, and nothing else changes.
+     */
+    private static volatile boolean settingsUnavailable;
+
+    private static boolean isEnabled() {
+        if (settingsUnavailable) {
+            return false;
+        }
+        try {
+            return VantageAiTitleSettings.aiTitles.getValue();
+        } catch (LinkageError | RuntimeException ex) {
+            settingsUnavailable = true;
+            Logger.printInfo(() -> "AI title: the settings are not available, the fallback is off");
+            return false;
+        }
+    }
+
     @Nullable
     private static Settings readSettings() {
-        if (!VantageAiTitleSettings.aiTitles.getValue()) {
+        if (!isEnabled()) {
             return null;
         }
         String baseUrl = AiTitleProtocol.normalizeBaseUrl(VantageAiTitleSettings.aiTitlesServerUrl.getValue());
@@ -80,7 +100,7 @@ public final class VantageAiTitles {
             Settings settings = readSettings();
             if (!shouldAsk(settings != null, settings == null ? null : settings.baseUrl(),
                     settings == null ? null : settings.token(), videoId,
-                    deArrow.title() != null, deArrow.keepsOriginal())) {
+                    deArrow.title() != null, VantageDeArrow.keepsOriginal(videoId))) {
                 return;
             }
             store.markEligible(videoId);
@@ -199,7 +219,7 @@ public final class VantageAiTitles {
      */
     static boolean isPending(String videoId) {
         try {
-            return VantageAiTitleSettings.aiTitles.getValue() && store.isPending(videoId);
+            return isEnabled() && store.isPending(videoId);
         } catch (Exception ex) {
             return false;
         }
@@ -220,14 +240,15 @@ public final class VantageAiTitles {
             if (settings == null) {
                 return null;
             }
-            String title = store.getReady(videoId);
-            if (title == null) {
-                if (store.canRequest(videoId)) {
-                    request(videoId, settings);
-                }
+            // A community title always comes first, such as after a vote, and then nothing is asked for.
+            if (currentTitle != null && DeArrowBrandingRequest.isDeArrowTitle(currentTitle.trim())) {
                 return null;
             }
-            return currentTitle != null && DeArrowBrandingRequest.isDeArrowTitle(currentTitle.trim()) ? null : title;
+            String title = store.getReady(videoId);
+            if (title == null && store.canRequest(videoId)) {
+                request(videoId, settings);
+            }
+            return title;
         } catch (Exception ex) {
             return null;
         }
@@ -238,8 +259,7 @@ public final class VantageAiTitles {
      */
     static boolean isAiText(@Nullable String title) {
         try {
-            return title != null && VantageAiTitleSettings.aiTitles.getValue()
-                    && store.isAiText(title) && !DeArrowBrandingRequest.isDeArrowTitle(title.trim());
+            return title != null && isEnabled() && store.isAiText(title) && !DeArrowBrandingRequest.isDeArrowTitle(title.trim());
         } catch (Exception ex) {
             return false;
         }

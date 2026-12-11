@@ -28,6 +28,7 @@ import app.morphe.extension.shared.utils.Logger;
 import app.morphe.extension.shared.utils.Utils;
 import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.requests.Route;
+import app.morphe.extension.youtube.patches.originaltitles.VantageAiTitles;
 import app.morphe.extension.youtube.sponsorblock.SponsorBlockSettings;
 
 /**
@@ -171,6 +172,9 @@ final class DeArrowVoteRequest {
      */
     @Nullable
     static String voteTitle(String videoId, String title, boolean original, boolean downvote, long videoLength) {
+        if (original && VantageAiTitles.isAiTitle(videoId, title)) {
+            return YouTubeSettingsStrings.INSTANCE.morpheDearrowVoteFailedReason("an AI title is not the original title");
+        }
         try {
             JSONObject titleJson = new JSONObject();
             titleJson.put("title", title);
