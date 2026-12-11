@@ -10,7 +10,7 @@ holds the patches the Vantage builder cannot build without.
 import json
 import sys
 
-# One patch per app the Vantage builder patches, plus the three Vantage-only ones.
+# One patch per app the Vantage builder patches, plus the four Vantage-only ones.
 REQUIRED = (
     "Settings for YouTube",
     "Settings for YouTube Music",
@@ -19,6 +19,8 @@ REQUIRED = (
     "Keep playback on activity destroy",
     "Play videos Music marks unavailable",
     "Seek buttons for long tracks",
+    # Vantage-only YouTube patch (apps/vantage-youtube/patch).
+    "AI titles for DeArrow",
 )
 
 
