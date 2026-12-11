@@ -220,4 +220,35 @@ public class AiTitleProtocolTest {
         assertNull(AiTitleProtocol.normalizeToken("abc def"));
         assertNull(AiTitleProtocol.normalizeToken("t\u00f6ken"));
     }
+
+    @Test
+    public void needMeansTheServerCannotReadTheVideo() {
+        final long later = NOW + 600;
+        Outcome need = AiTitleProtocol.parseGenerate(200, "{\"status\":\"need\",\"retryAfter\":" + later + "}", null, NOW);
+        assertEquals(Kind.NEED, need.kind);
+        assertEquals(later, need.retryAtSeconds);
+        // A time that has passed, or none, is a default time from now.
+        assertEquals(NOW + AiTitleProtocol.DEFAULT_PAUSE_SECONDS,
+                AiTitleProtocol.parseGenerate(200, "{\"status\":\"need\"}", null, NOW).retryAtSeconds);
+    }
+
+    @Test
+    public void supplyAnswersAreThoseOfGenerateAndAnAnswerOfTheTokenThatMaySupply() {
+        assertEquals(Kind.TITLE, AiTitleProtocol.parseSupply(200, "{\"status\":\"ok\",\"title\":\"A new title\"}", null, NOW).kind);
+        assertEquals(Kind.NONE, AiTitleProtocol.parseSupply(200,
+                "{\"status\":\"none\",\"reason\":\"community\",\"retryAfter\":" + (NOW + 60) + "}", null, NOW).kind);
+        assertEquals(Kind.NEED, AiTitleProtocol.parseSupply(200, "{\"status\":\"need\"}", null, NOW).kind);
+        assertEquals(Kind.SUPPLY_NOT_ALLOWED, AiTitleProtocol.parseSupply(403, "{\"error\":\"supply_not_allowed\"}", null, NOW).kind);
+        // A 403 of anything else is not that.
+        assertEquals(Kind.FAILED, AiTitleProtocol.parseSupply(403, "<html>forbidden</html>", null, NOW).kind);
+        assertEquals(Kind.FAILED, AiTitleProtocol.parseSupply(413, "{\"error\":\"too_large\"}", null, NOW).kind);
+        assertEquals(Kind.FAILED, AiTitleProtocol.parseSupply(400, "{\"error\":\"bad_video_id\"}", null, NOW).kind);
+        assertEquals(Kind.UNAUTHORIZED, AiTitleProtocol.parseSupply(401, "{\"error\":\"unauthorized\"}", null, NOW).kind);
+        Outcome limited = AiTitleProtocol.parseSupply(429, "{\"error\":\"rate_limited\"}", "90", NOW);
+        assertEquals(Kind.BACK_OFF, limited.kind);
+        assertEquals(90, limited.pauseSeconds);
+        assertEquals(Kind.BACK_OFF, AiTitleProtocol.parseSupply(503, "{\"error\":\"paused\"}", null, NOW).kind);
+        // A 403 of a generate is not a refusal to supply.
+        assertEquals(Kind.FAILED, AiTitleProtocol.parseGenerate(403, "{\"error\":\"supply_not_allowed\"}", null, NOW).kind);
+    }
 }

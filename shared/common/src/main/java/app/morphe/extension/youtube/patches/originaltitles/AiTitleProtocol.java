@@ -54,6 +54,13 @@ final class AiTitleProtocol {
             LOOK_UP_LATER,
             /** The server holds nothing for the video, so a title can be asked for. */
             NOT_FOUND,
+            /**
+             * The server cannot read the video from YouTube, and the video is looked up again
+             * after {@link #retryAtSeconds} unless this app supplies its captions.
+             */
+            NEED,
+            /** The token may not supply captions: stop supplying until the settings change. */
+            SUPPLY_NOT_ALLOWED,
             /** The token is missing, wrong or revoked: stop until the settings change. */
             UNAUTHORIZED,
             /** The server limits or pauses the requests: stop all requests for {@link #pauseSeconds}. */
@@ -91,6 +98,14 @@ final class AiTitleProtocol {
 
         static Outcome notFound() {
             return new Outcome(Kind.NOT_FOUND, null, 0, 0);
+        }
+
+        static Outcome need(long retryAtSeconds) {
+            return new Outcome(Kind.NEED, null, retryAtSeconds, 0);
+        }
+
+        static Outcome supplyNotAllowed() {
+            return new Outcome(Kind.SUPPLY_NOT_ALLOWED, null, 0, 0);
         }
 
         static Outcome unauthorized() {
@@ -279,10 +294,32 @@ final class AiTitleProtocol {
             if ("none".equals(state)) {
                 return Outcome.none(retryAt(json, nowSeconds));
             }
+            if ("need".equals(state)) {
+                return Outcome.need(retryAt(json, nowSeconds));
+            }
             return Outcome.failed();
         } catch (Exception ex) {
             return Outcome.failed();
         }
+    }
+
+    /**
+     * @param status Response code of {@code POST /v1/titles} that carried captions. The answers are those of
+     *               {@link #parseGenerate}, and a 403 is a token that may not supply.
+     *               The 400 and 413 answers are not retried: the same body would be refused again.
+     */
+    static Outcome parseSupply(int status, @Nullable String body, @Nullable String retryAfter, long nowSeconds) {
+        if (status == 403) {
+            try {
+                if ("supply_not_allowed".equals(new JSONObject(body == null ? "" : body).optString("error"))) {
+                    return Outcome.supplyNotAllowed();
+                }
+            } catch (Exception ignored) {
+                // Not the answer of the server.
+            }
+            return Outcome.failed();
+        }
+        return parseGenerate(status, body, retryAfter, nowSeconds);
     }
 
     private static Outcome entryOutcome(JSONObject entry, long nowSeconds) {

@@ -31,6 +31,8 @@ final class AiTitleRequest {
     static final int CONNECT_TIMEOUT_MILLISECONDS = 2_000;
     static final int LOOK_UP_READ_TIMEOUT_MILLISECONDS = 4_000;
     static final int GENERATE_READ_TIMEOUT_MILLISECONDS = 12_000;
+    /** A supply also uploads the captions of a video, up to 1 MB. */
+    static final int SUPPLY_READ_TIMEOUT_MILLISECONDS = 15_000;
 
     /** A lookup answer holds every entry of a prefix. Anything larger is not a lookup answer. */
     private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -64,9 +66,24 @@ final class AiTitleRequest {
     static AiTitleProtocol.Outcome generate(String baseUrl, String token, String videoId) throws IOException {
         byte[] body = new JSONObject(java.util.Collections.singletonMap("videoId", videoId))
                 .toString().getBytes(StandardCharsets.UTF_8);
+        return post(baseUrl, token, body, GENERATE_READ_TIMEOUT_MILLISECONDS, false);
+    }
+
+    /**
+     * Sends what the server could not read from YouTube itself: the details and captions of a video,
+     * or that the video is not available. The body is made by {@link AiTranscript}.
+     *
+     * @throws IOException If the server could not be reached in time, or the answer could not be read.
+     */
+    static AiTitleProtocol.Outcome supply(String baseUrl, String token, byte[] body) throws IOException {
+        return post(baseUrl, token, body, SUPPLY_READ_TIMEOUT_MILLISECONDS, true);
+    }
+
+    private static AiTitleProtocol.Outcome post(String baseUrl, String token, byte[] body, int readTimeout,
+                                                boolean supply) throws IOException {
         HttpURLConnection connection = Requester.getConnectionFromCompiledRoute(baseUrl, GENERATE.compile());
         try {
-            prepare(connection, token, GENERATE_READ_TIMEOUT_MILLISECONDS);
+            prepare(connection, token, readTimeout);
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setDoOutput(true);
             connection.setFixedLengthStreamingMode(body.length);
@@ -75,8 +92,10 @@ final class AiTitleRequest {
             }
             final int status = connection.getResponseCode();
             String response = readBody(connection, status);
-            return AiTitleProtocol.parseGenerate(status, response,
-                    connection.getHeaderField("Retry-After"), System.currentTimeMillis() / 1000);
+            final String retryAfter = connection.getHeaderField("Retry-After");
+            final long now = System.currentTimeMillis() / 1000;
+            return supply ? AiTitleProtocol.parseSupply(status, response, retryAfter, now)
+                    : AiTitleProtocol.parseGenerate(status, response, retryAfter, now);
         } finally {
             connection.disconnect();
         }
