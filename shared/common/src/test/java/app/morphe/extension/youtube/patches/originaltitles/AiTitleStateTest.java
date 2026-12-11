@@ -38,6 +38,64 @@ public class AiTitleStateTest {
     }
 
     @Test
+    public void aVideoThatWaitsIsPendingUntilItsTimeAndIsAskedAgainAfterIt() {
+        AiTitleStore store = new AiTitleStore(now::get, 10);
+        store.markEligible("video");
+        store.tryBeginRequest("video");
+        store.waitUntil("video", now.get() + 60_000);
+
+        // The texts laid out while it waits are laid out again when it is done.
+        assertTrue(store.isPending("video"));
+        assertFalse(store.canRequest("video"));
+        assertFalse(store.tryBeginRequest("video"));
+        assertNull(store.getReady("video"));
+
+        now.addAndGet(60_000);
+        assertTrue(store.canRequest("video"));
+        assertTrue(store.isPending("video"));
+        assertTrue(store.tryBeginRequest("video"));
+        assertTrue(store.isPending("video"));
+        assertFalse(store.canRequest("video"));
+    }
+
+    @Test
+    public void lookUpsAgainAreBoundedPerVideoAtOnceAndInDistance() {
+        AiLookUpLimits limits = new AiLookUpLimits(3, 2, 600_000, 100);
+        // A time that is far away is not waited for.
+        assertFalse(limits.tryReserve("a", 600_001));
+        assertTrue(limits.tryReserve("a", 600_000));
+        assertTrue(limits.tryReserve("b", 0));
+        // At most 2 videos wait at the same time.
+        assertFalse(limits.tryReserve("c", 1_000));
+        assertEquals(2, limits.waiting());
+        limits.fired();
+        assertTrue(limits.tryReserve("c", 1_000));
+        limits.fired();
+        limits.fired();
+        assertEquals(0, limits.waiting());
+        // At most 3 times for one video.
+        assertTrue(limits.tryReserve("a", 1_000));
+        limits.fired();
+        assertTrue(limits.tryReserve("a", 1_000));
+        limits.fired();
+        assertFalse(limits.tryReserve("a", 1_000));
+        assertEquals(0, limits.waiting());
+        // Another video is not affected.
+        assertTrue(limits.tryReserve("d", 1_000));
+    }
+
+    @Test
+    public void aTimerThatIsLostDoesNotLeaveAVideoPendingForEver() {
+        AiTitleStore store = new AiTitleStore(now::get, 10);
+        store.waitUntil("video", now.get() + 1_000);
+        now.addAndGet(1_000 + AiTitleStore.WAITING_GRACE_MILLISECONDS);
+        assertFalse(store.isPending("video"));
+        // It is asked about at the next layout of its title.
+        assertTrue(store.canRequest("video"));
+        assertTrue(store.tryBeginRequest("video"));
+    }
+
+    @Test
     public void markingEligibleDoesNotUndoAnAnswer() {
         AiTitleStore store = new AiTitleStore(now::get, 10);
         store.markEligible("video");

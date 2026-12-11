@@ -39,6 +39,18 @@ public final class VantageAiTitles {
     /** Time a video is left alone after its request failed in a way that is not the fault of the network. */
     private static final long FAILED_RETRY_MILLISECONDS = 5 * 60 * 1000;
 
+    /** Times a video is looked up again by a timer, after the server said it is not ready. */
+    private static final int MAX_LOOK_UPS_AGAIN = 3;
+
+    /** Videos that wait for a timer at the same time. The others are looked up again when their titles are next laid out. */
+    private static final int MAX_WAITING_VIDEOS = 20;
+
+    /** A timer is not set for a time further away than this. */
+    private static final long MAX_TIMER_MILLISECONDS = 10 * 60 * 1000;
+
+    private static final AiLookUpLimits lookUpLimits = new AiLookUpLimits(
+            MAX_LOOK_UPS_AGAIN, MAX_WAITING_VIDEOS, MAX_TIMER_MILLISECONDS, 1000);
+
     private static final AiTitleStore store = new AiTitleStore(System::currentTimeMillis, 1000);
     private static final AiTitleBackoff backoff = new AiTitleBackoff(System::currentTimeMillis);
     private static final AiTitleQueue queue = new AiTitleQueue(MAX_IN_FLIGHT, MAX_QUEUED);
@@ -222,10 +234,12 @@ public final class VantageAiTitles {
                 if (!supplied && supplyAllowed(settings)
                         && AiTranscriptSupplier.offer(videoId, outcome.retryAtSeconds)) {
                     Logger.printInfo(() -> "AI title: the server needs the captions of " + videoId);
-                } else {
+                } else if (supplied) {
                     store.none(videoId, outcome.retryAtSeconds * 1000);
-                    Logger.printInfo(() -> "AI title: the server cannot read " + videoId
-                            + ", looked up again after " + outcome.retryAtSeconds);
+                    Logger.printInfo(() -> "AI title: the server still cannot read " + videoId
+                            + " with its captions, not asked again before " + outcome.retryAtSeconds);
+                } else {
+                    lookUpLater(videoId, outcome.retryAtSeconds);
                 }
             }
             case SUPPLY_NOT_ALLOWED -> {
@@ -238,11 +252,12 @@ public final class VantageAiTitles {
                 store.ready(videoId, outcome.title);
                 Logger.printInfo(() -> "AI title ready for " + videoId);
             }
-            case NONE, LOOK_UP_LATER -> {
+            case NONE -> {
                 store.none(videoId, outcome.retryAtSeconds * 1000);
                 Logger.printInfo(() -> "AI title: none for " + videoId + ", not asked again before "
                         + outcome.retryAtSeconds);
             }
+            case LOOK_UP_LATER -> lookUpLater(videoId, outcome.retryAtSeconds);
             case UNAUTHORIZED -> {
                 backoff.unauthorized(settings.fingerprint());
                 store.release(videoId);
@@ -262,6 +277,47 @@ public final class VantageAiTitles {
         }
     }
 
+    /**
+     * The video is looked up again when the server said it will be ready, by a timer, instead of at the next
+     * time its title is laid out. The texts of the video that are laid out meanwhile are laid out again
+     * when that is done. A timer is set at most {@link #MAX_LOOK_UPS_AGAIN} times for a video, for at most
+     * {@link #MAX_WAITING_VIDEOS} videos, and not for a time that is far away. Otherwise, or if the timer is lost,
+     * such as when the app is closed, the video is looked up again at the next layout of its title after that time.
+     */
+    private static void lookUpLater(String videoId, long retryAtSeconds) {
+        final long retryAtMillis = retryAtSeconds * 1000;
+        final long delay = retryAtMillis - System.currentTimeMillis();
+        if (!lookUpLimits.tryReserve(videoId, delay)) {
+            store.none(videoId, retryAtMillis);
+            Logger.printInfo(() -> "AI title: no title yet for " + videoId + ", looked up again at the next layout "
+                    + "after " + retryAtSeconds);
+            return;
+        }
+        store.waitUntil(videoId, retryAtMillis);
+        Logger.printInfo(() -> "AI title: no title yet for " + videoId + ", looking it up again in "
+                + Math.max(0, delay) / 1000 + " seconds");
+        try {
+            Utils.runOnMainThreadDelayed(() -> lookUpAgain(videoId), Math.max(0, delay) + 500);
+        } catch (RuntimeException ex) {
+            lookUpLimits.fired();
+            store.none(videoId, retryAtMillis);
+        }
+    }
+
+    private static void lookUpAgain(String videoId) {
+        lookUpLimits.fired();
+        try {
+            request(videoId, readSettings());
+        } catch (Exception ex) {
+            Logger.printInfo(() -> "AI title: look up again failed", ex);
+        } finally {
+            if (!store.isPending(videoId)) {
+                // Not asked, such as when the setting is off or the requests are paused.
+                LithoRelayoutPatch.relayoutOutdatedTexts();
+            }
+        }
+    }
+
     /** The server answered a supply of captions. */
     static void supplyAnswered(String videoId, Settings settings, AiTitleProtocol.Outcome outcome) {
         try {
@@ -277,7 +333,7 @@ public final class VantageAiTitles {
     /** The captions of the video were not supplied, so it is looked up again after the time the server gave. */
     static void supplyDropped(String videoId, long retryAtSeconds) {
         try {
-            store.none(videoId, retryAtSeconds * 1000);
+            lookUpLater(videoId, retryAtSeconds);
         } finally {
             LithoRelayoutPatch.relayoutOutdatedTexts();
         }

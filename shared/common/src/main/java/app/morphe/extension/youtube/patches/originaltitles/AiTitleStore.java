@@ -13,12 +13,19 @@ import java.util.function.LongSupplier;
  * an AI title is never the original title and never a DeArrow title, so it is only ever stored here.
  * <p>
  * A video is {@link State#ELIGIBLE} once DeArrow answered and has no title for it,
- * {@link State#PENDING} while its title is being asked for, {@link State#READY} with the title,
+ * {@link State#PENDING} while its title is being asked for, {@link State#WAITING} until a time at which
+ * it is looked up again, {@link State#READY} with the title,
  * or {@link State#NONE} until a time if the server has no title for it.
  */
 final class AiTitleStore {
 
-    enum State {ELIGIBLE, PENDING, READY, NONE}
+    enum State {ELIGIBLE, PENDING, WAITING, READY, NONE}
+
+    /**
+     * A video that waits to be looked up again counts as pending a little longer than its time,
+     * as the timer that looks it up is not exact, and is not pending for ever if the timer is lost.
+     */
+    static final long WAITING_GRACE_MILLISECONDS = 30_000;
 
     private record Entry(State state, @Nullable String title, long retryAtMillis) {
     }
@@ -60,7 +67,8 @@ final class AiTitleStore {
     synchronized boolean canRequest(String videoId) {
         Entry entry = entries.get(videoId);
         return entry != null && (entry.state() == State.ELIGIBLE
-                || (entry.state() == State.NONE && clock.getAsLong() >= entry.retryAtMillis()));
+                || ((entry.state() == State.NONE || entry.state() == State.WAITING)
+                && clock.getAsLong() >= entry.retryAtMillis()));
     }
 
     /**
@@ -87,13 +95,20 @@ final class AiTitleStore {
         titles.add(title);
     }
 
+    /** The video is looked up again at the time, and its texts are laid out again when that is done. */
+    synchronized void waitUntil(String videoId, long retryAtMillis) {
+        entries.put(videoId, new Entry(State.WAITING, null, retryAtMillis));
+    }
+
     synchronized void none(String videoId, long retryAtMillis) {
         entries.put(videoId, new Entry(State.NONE, null, retryAtMillis));
     }
 
     synchronized boolean isPending(String videoId) {
         Entry entry = entries.get(videoId);
-        return entry != null && entry.state() == State.PENDING;
+        return entry != null && (entry.state() == State.PENDING
+                || (entry.state() == State.WAITING
+                && clock.getAsLong() < entry.retryAtMillis() + WAITING_GRACE_MILLISECONDS));
     }
 
     @Nullable
