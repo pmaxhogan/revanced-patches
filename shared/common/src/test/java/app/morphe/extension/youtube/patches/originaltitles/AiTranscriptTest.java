@@ -306,6 +306,16 @@ public class AiTranscriptTest {
     }
 
     @Test
+    public void aRefusalOfYouTubeIsTakenForABotCheckByItsStatus() {
+        assertTrue(AiTranscript.isBotCheckStatus(429));
+        assertTrue(AiTranscript.isBotCheckStatus(403));
+        assertFalse(AiTranscript.isBotCheckStatus(200));
+        assertFalse(AiTranscript.isBotCheckStatus(404));
+        assertFalse(AiTranscript.isBotCheckStatus(302));
+        assertFalse(AiTranscript.isBotCheckStatus(500));
+    }
+
+    @Test
     public void botChecksAreToldFromTheReasonOfThePlayer() throws Exception {
         assertTrue(AiTranscript.isBotCheck(new JSONObject(
                 "{\"status\":\"LOGIN_REQUIRED\",\"reason\":\"Sign in to confirm you\\u2019re not a bot\"}")));

@@ -325,6 +325,14 @@ final class AiTranscript {
     }
 
     /**
+     * @return If YouTube refuses a read with a status that says it takes the app for a bot or limits it,
+     *         which says nothing about the video: 429 or 403.
+     */
+    static boolean isBotCheckStatus(int status) {
+        return status == 429 || status == 403;
+    }
+
+    /**
      * @return If the player says the video is gone or private: its status is {@code ERROR}, or its reason
      *         says the video is private. Any other refusal, such as a bot check, an outdated client, a rate
      *         limit or a restriction of the region or the age, says nothing reliable about the video.

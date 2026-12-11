@@ -4,20 +4,13 @@ import androidx.annotation.Nullable;
 
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import app.morphe.extension.shared.requests.Requester;
 import app.morphe.extension.shared.utils.Logger;
 import app.morphe.extension.shared.utils.Utils;
 
@@ -33,8 +26,6 @@ import app.morphe.extension.shared.utils.Utils;
  */
 final class AiTranscriptSupplier {
 
-    private static final int CONNECT_TIMEOUT_MILLISECONDS = 10_000;
-    private static final int READ_TIMEOUT_MILLISECONDS = 15_000;
     private static final int MAX_PLAYER_BYTES = 4 * 1024 * 1024;
     private static final int MAX_CAPTION_BYTES = 8 * 1024 * 1024;
 
@@ -51,6 +42,8 @@ final class AiTranscriptSupplier {
     /** Video id -> Unix time in seconds the video is looked up again at, if it is not supplied. */
     private static final Map<String, Long> retryAt = new HashMap<>();
     private static boolean running;
+    private static final java.util.concurrent.atomic.AtomicBoolean credentialsLogged =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private AiTranscriptSupplier() {
     }
@@ -217,6 +210,12 @@ final class AiTranscriptSupplier {
         Read read;
         try {
             read = read(videoId);
+        } catch (AiYouTubeHttp.CredentialsException ex) {
+            // Never expected, and the video is not read at all if it happens.
+            if (credentialsLogged.compareAndSet(false, true)) {
+                Logger.printDebug(() -> "AI title: a read of YouTube would not be signed out, no videos are read", ex);
+            }
+            read = new LeaveAlone();
         } catch (IOException | org.json.JSONException ex) {
             Logger.printDebug(() -> "AI title: could not read " + videoId + " from YouTube", ex);
             read = new Failed();
@@ -263,34 +262,20 @@ final class AiTranscriptSupplier {
 
     private static Read read(String videoId) throws IOException, org.json.JSONException {
         Utils.verifyOffMainThread();
-        HttpURLConnection connection = Requester.openHttpConnection(PLAYER_URL);
-        String response;
-        try {
-            connection.setRequestMethod("POST");
-            connection.setConnectTimeout(CONNECT_TIMEOUT_MILLISECONDS);
-            connection.setReadTimeout(READ_TIMEOUT_MILLISECONDS);
-            connection.setRequestProperty("Content-Type", "application/json");
-            connection.setRequestProperty("User-Agent", AiTranscript.USER_AGENT);
-            connection.setRequestProperty("X-YouTube-Client-Name", AiTranscript.CLIENT_HEADER_NAME);
-            connection.setRequestProperty("X-YouTube-Client-Version", AiTranscript.CLIENT_VERSION);
-            connection.setDoOutput(true);
-            byte[] request = AiTranscript.playerRequestBody(videoId);
-            try (OutputStream output = connection.getOutputStream()) {
-                output.write(request);
-            }
-            final int status = connection.getResponseCode();
-            if (status == 429) {
-                return new BotCheck();
-            }
-            if (status != 200) {
-                throw new IOException("Unexpected response status: " + status);
-            }
-            response = readCapped(connection.getInputStream(), MAX_PLAYER_BYTES);
-        } finally {
-            connection.disconnect();
+        AiYouTubeHttp.Reply reply = AiYouTubeHttp.post(PLAYER_URL, Map.of(
+                "User-Agent", AiTranscript.USER_AGENT,
+                "X-YouTube-Client-Name", AiTranscript.CLIENT_HEADER_NAME,
+                "X-YouTube-Client-Version", AiTranscript.CLIENT_VERSION),
+                AiTranscript.playerRequestBody(videoId), MAX_PLAYER_BYTES);
+        if (AiTranscript.isBotCheckStatus(reply.status())) {
+            return new BotCheck();
+        }
+        if (reply.status() != 200 || reply.body() == null) {
+            // Any other status, a redirect too, is a read that failed.
+            throw new IOException("Unexpected response status: " + reply.status());
         }
 
-        JSONObject player = new JSONObject(response);
+        JSONObject player = new JSONObject(reply.body());
         JSONObject playability = player.optJSONObject("playabilityStatus");
         if (playability == null) {
             throw new IOException("The answer of the player has no playability");
@@ -323,7 +308,15 @@ final class AiTranscriptSupplier {
             if (!AiTranscript.isYouTubeUrl(url)) {
                 throw new IOException("The captions are not on YouTube");
             }
-            segments = AiTranscript.parseJson3(fetchCaptions(url));
+            AiYouTubeHttp.Reply captions = AiYouTubeHttp.get(url,
+                    Map.of("User-Agent", AiTranscript.USER_AGENT), MAX_CAPTION_BYTES);
+            if (AiTranscript.isBotCheckStatus(captions.status())) {
+                return new BotCheck();
+            }
+            if (captions.status() != 200 || captions.body() == null) {
+                throw new IOException("Unexpected response status: " + captions.status());
+            }
+            segments = AiTranscript.parseJson3(captions.body());
             if (segments.isEmpty()) {
                 // An empty answer is not a video without captions, and is not told to the server as one.
                 throw new IOException("The captions are empty");
@@ -334,36 +327,5 @@ final class AiTranscriptSupplier {
             throw new IOException("The captions are too large");
         }
         return new Supply(body);
-    }
-
-    private static String fetchCaptions(String url) throws IOException {
-        HttpURLConnection connection = Requester.openHttpConnection(new URL(url));
-        try {
-            connection.setConnectTimeout(CONNECT_TIMEOUT_MILLISECONDS);
-            connection.setReadTimeout(READ_TIMEOUT_MILLISECONDS);
-            connection.setRequestProperty("User-Agent", AiTranscript.USER_AGENT);
-            final int status = connection.getResponseCode();
-            if (status != 200) {
-                throw new IOException("Unexpected response status: " + status);
-            }
-            return readCapped(connection.getInputStream(), MAX_CAPTION_BYTES);
-        } finally {
-            connection.disconnect();
-        }
-    }
-
-    private static String readCapped(InputStream stream, int max) throws IOException {
-        try (InputStream input = stream) {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[16 * 1024];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                if (output.size() + read > max) {
-                    throw new IOException("The answer is too large");
-                }
-                output.write(buffer, 0, read);
-            }
-            return output.toString(StandardCharsets.UTF_8.name());
-        }
     }
 }
