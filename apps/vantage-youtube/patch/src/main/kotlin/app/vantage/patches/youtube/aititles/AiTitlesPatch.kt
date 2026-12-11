@@ -1,5 +1,6 @@
 package app.vantage.patches.youtube.aititles
 
+import app.morphe.extension.youtube.patches.originaltitles.bindings.VantageAiTitles
 import app.morphe.extension.youtube.settings.AlternativeThumbnailsSettings
 import app.morphe.patches.youtube.layout.dearrow.deArrowPatch
 import app.morphe.patches.youtube.utils.compatibility.Constants.COMPATIBILITY_YOUTUBE
@@ -8,6 +9,7 @@ import app.morphe.patches.youtube.utils.settings.settingsPatch
 import app.morphe.patches.youtube.utils.settings.youtubeSettings
 import app.reseam.patch.patch
 import app.reseam.patch.settings.enabledWhile
+import app.reseam.patch.settings.onValidate
 import app.reseam.patch.settings.section
 import app.vantage.extension.youtube.settings.VantageAiTitleSettings
 import app.vantage.extension.youtube.settings.VantageYouTubeSettingsStrings
@@ -40,5 +42,6 @@ val aiTitlesPatch = patch(VantageYouTubePatchStrings.aiTitles) {
         enabledWhile(VantageAiTitleSettings.aiTitles, AlternativeThumbnailsSettings.dearrowTitles)
         enabledWhile(VantageAiTitleSettings.aiTitlesServerUrl, VantageAiTitleSettings.aiTitles)
         enabledWhile(VantageAiTitleSettings.aiTitlesToken, VantageAiTitleSettings.aiTitles)
+        onValidate(VantageAiTitleSettings.aiTitlesServerUrl) { returnValue(VantageAiTitles.serverAddressProblem(value)) }
     }
 }

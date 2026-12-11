@@ -10,7 +10,9 @@ import app.morphe.extension.shared.utils.Utils;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowBrandingRequest;
 import app.morphe.extension.youtube.patches.dearrow.DeArrowBrandingRequest.DeArrowTitle;
 import app.morphe.extension.youtube.patches.dearrow.VantageDeArrow;
+import app.reseam.runtime.Export;
 import app.vantage.extension.youtube.settings.VantageAiTitleSettings;
+import app.vantage.extension.youtube.settings.VantageYouTubeSettingsStrings;
 
 /**
  * Vantage-only. An optional fallback for the videos that DeArrow has no title for: a retitle server
@@ -211,6 +213,18 @@ public final class VantageAiTitles {
         for (String videoId : queue.clear()) {
             store.release(videoId);
         }
+    }
+
+    /**
+     * Check of the server address row of the settings.
+     *
+     * @return The problem with the address, or null if it is empty (nothing is then sent) or usable.
+     */
+    @Export
+    @Nullable
+    public static String serverAddressProblem(String address) {
+        return address == null || address.isBlank() || AiTitleProtocol.normalizeBaseUrl(address) != null
+                ? null : VantageYouTubeSettingsStrings.INSTANCE.getAiTitlesServerUrlInvalid();
     }
 
     /**

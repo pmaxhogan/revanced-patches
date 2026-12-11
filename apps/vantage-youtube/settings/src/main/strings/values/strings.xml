@@ -2,6 +2,7 @@
 <resources>
     <string name="ai_titles">AI titles</string>
     <string name="ai_titles_server_url">AI titles server address</string>
+    <string name="ai_titles_server_url_invalid">Use an https address with no user name, query or fragment</string>
     <string name="ai_titles_server_url_summary">The https address of a retitle server you run or were invited to. Nothing is sent while this is empty</string>
     <string name="ai_titles_summary">Asks a retitle server for a title when DeArrow has no title for a video. The title shown today stays until the answer arrives, and is kept if the server does not answer</string>
     <string name="ai_titles_token">AI titles access token</string>
