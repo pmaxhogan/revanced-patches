@@ -63,18 +63,104 @@ public class AiTranscriptTest {
                 // Translated, and made by a model: not captions of the video.
                 track("https://www.youtube.com/api/timedtext?v=a&lang=en&tlang=de", "de", false),
                 track("https://www.youtube.com/api/timedtext?v=a&lang=en&variant=gemini", "en", false)));
-        List<Track> tracks = AiTranscript.parseTracks(player);
+        List<Track> tracks = AiTranscript.parseTracks(player).tracks();
         assertEquals(2, tracks.size());
         assertEquals("manual", tracks.get(0).kind());
         assertEquals("asr", tracks.get(1).kind());
-        assertTrue(AiTranscript.parseTracks(new JSONObject("{}")).isEmpty());
+        assertTrue(AiTranscript.parseTracks(new JSONObject("{}")).tracks().isEmpty());
+        assertFalse(AiTranscript.parseTracks(new JSONObject("{}")).ambiguous());
     }
 
     @Test
     public void aTrackWithoutALanguageCodeHasTheLanguageOfItsAddress() throws Exception {
         List<Track> tracks = AiTranscript.parseTracks(new JSONObject(playerWithTracks(
-                "{\"baseUrl\":\"https://www.youtube.com/api/timedtext?v=a&lang=fr&kind=asr\",\"kind\":\"asr\"}")));
+                "{\"baseUrl\":\"https://www.youtube.com/api/timedtext?v=a&lang=fr&kind=asr\",\"kind\":\"asr\"}"))).tracks();
         assertEquals("fr", tracks.get(0).languageCode());
+    }
+
+    private static JSONObject dubbed() throws Exception {
+        try (java.io.InputStream stream = AiTranscriptTest.class.getResourceAsStream("player-auto-dubbed.json")) {
+            assertNotNull(stream);
+            return new JSONObject(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    private static JSONObject renderer(JSONObject player) throws Exception {
+        return player.getJSONObject("captions").getJSONObject("playerCaptionsTracklistRenderer");
+    }
+
+    @Test
+    public void aDubbedVideoHasOnlyTheAutomaticTrackOfItsOriginalAudio() throws Exception {
+        // 19 tracks, one for each dub, and the first of them is not in the language of the video.
+        JSONObject player = dubbed();
+        assertTrue(renderer(player).getJSONArray("captionTracks").length() > 10);
+        assertEquals("bn", renderer(player).getJSONArray("captionTracks").getJSONObject(0).getString("languageCode"));
+        AiTranscript.Tracks tracks = AiTranscript.parseTracks(player);
+        assertFalse(tracks.ambiguous());
+        assertEquals(1, tracks.tracks().stream().filter(Track::automatic).count());
+        Track chosen = AiTranscript.chooseTrack(tracks.tracks());
+        assertNotNull(chosen);
+        assertEquals("en", chosen.languageCode());
+        assertEquals("asr", chosen.kind());
+    }
+
+    @Test
+    public void theOriginalAudioIsToldFromTheFormatsWhenTheTracksOfTheCaptionsDoNotSay() throws Exception {
+        JSONObject player = dubbed();
+        renderer(player).remove("audioTracks");
+        assertEquals("en", AiTranscript.originalLanguage(player, renderer(player)));
+        AiTranscript.Tracks tracks = AiTranscript.parseTracks(player);
+        assertFalse(tracks.ambiguous());
+        assertEquals("en", AiTranscript.chooseTrack(tracks.tracks()).languageCode());
+
+        // The one that is called original, without being the default.
+        JSONArray formats = player.getJSONObject("streamingData").getJSONArray("adaptiveFormats");
+        for (int i = 0; i < formats.length(); i++) {
+            JSONObject audio = formats.getJSONObject(i).optJSONObject("audioTrack");
+            if (audio != null && audio.optBoolean("audioIsDefault")) {
+                audio.put("audioIsDefault", false);
+            }
+        }
+        assertEquals("en", AiTranscript.originalLanguage(player, renderer(player)));
+    }
+
+    @Test
+    public void aDubbedVideoWhoseOriginalAudioIsNotKnownIsNotSupplied() throws Exception {
+        JSONObject player = dubbed();
+        renderer(player).remove("audioTracks");
+        player.remove("streamingData");
+        assertNull(AiTranscript.originalLanguage(player, renderer(player)));
+        AiTranscript.Tracks tracks = AiTranscript.parseTracks(player);
+        assertTrue(tracks.ambiguous());
+        // None of the automatic tracks is trusted.
+        assertEquals(0, tracks.tracks().stream().filter(Track::automatic).count());
+    }
+
+    @Test
+    public void aDubbedVideoWithNoAutomaticTrackInTheOriginalLanguageIsNotSupplied() throws Exception {
+        JSONObject player = dubbed();
+        JSONArray tracks = renderer(player).getJSONArray("captionTracks");
+        for (int i = tracks.length() - 1; i >= 0; i--) {
+            if ("en".equals(tracks.getJSONObject(i).getString("languageCode"))) {
+                tracks.remove(i);
+            }
+        }
+        assertTrue(AiTranscript.parseTracks(player).ambiguous());
+    }
+
+    @Test
+    public void aVideoWithOneAutomaticTrackIsNotChanged() throws Exception {
+        // The original audio is not looked for: the one automatic track is the video's own.
+        AiTranscript.Tracks tracks = AiTranscript.parseTracks(new JSONObject(playerWithTracks(
+                track("https://www.youtube.com/api/timedtext?v=a&lang=ja&kind=asr", "ja", true),
+                track("https://www.youtube.com/api/timedtext?v=a&lang=en", "en", false))));
+        assertFalse(tracks.ambiguous());
+        assertEquals(2, tracks.tracks().size());
+        assertEquals("ja", AiTranscript.chooseTrack(tracks.tracks()).languageCode());
+        // And a video with several tracks and no automatic one has nothing to tell apart.
+        assertFalse(AiTranscript.parseTracks(new JSONObject(playerWithTracks(
+                track("https://www.youtube.com/api/timedtext?v=a&lang=en", "en", false),
+                track("https://www.youtube.com/api/timedtext?v=a&lang=de", "de", false)))).ambiguous());
     }
 
     @Test

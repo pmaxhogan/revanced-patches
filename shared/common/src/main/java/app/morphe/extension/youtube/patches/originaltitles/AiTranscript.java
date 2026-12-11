@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * The parts of supplying the captions of a video to a retitle server that need no network or Android code,
@@ -54,6 +55,8 @@ final class AiTranscript {
                 .toString().getBytes(StandardCharsets.UTF_8);
     }
 
+    private static final Pattern ORIGINAL_WORD = Pattern.compile("\\boriginal\\b", Pattern.CASE_INSENSITIVE);
+
     private AiTranscript() {
     }
 
@@ -69,16 +72,28 @@ final class AiTranscript {
     }
 
     /**
+     * The caption tracks of a video that can be read.
+     *
+     * @param ambiguous If the video has several automatic tracks, as a video that is dubbed by a model has one
+     *                  for each dub, and the one of its own speech cannot be told. Nothing is known then of
+     *                  the captions of the video, and not even that it has none, so it is not supplied.
+     */
+    record Tracks(List<Track> tracks, boolean ambiguous) {
+    }
+
+    /**
      * @return The tracks of the player response that hold captions of the video itself:
      *         not the translated ones, and not the variants that were made by a model.
+     *         Where there are several automatic tracks only the one in the language of the original
+     *         audio of the video is kept, see {@link #originalLanguage}.
      */
-    static List<Track> parseTracks(JSONObject player) {
+    static Tracks parseTracks(JSONObject player) throws JSONException {
         List<Track> tracks = new ArrayList<>();
         JSONObject captions = player.optJSONObject("captions");
         JSONObject renderer = captions == null ? null : captions.optJSONObject("playerCaptionsTracklistRenderer");
         JSONArray array = renderer == null ? null : renderer.optJSONArray("captionTracks");
         if (array == null) {
-            return tracks;
+            return new Tracks(tracks, false);
         }
         for (int i = 0; i < array.length(); i++) {
             JSONObject entry = array.optJSONObject(i);
@@ -95,7 +110,64 @@ final class AiTranscript {
             }
             tracks.add(new Track(baseUrl, language, "asr".equals(entry.optString("kind"))));
         }
-        return tracks;
+        int automatic = 0;
+        for (Track track : tracks) {
+            if (track.automatic()) {
+                automatic++;
+            }
+        }
+        if (automatic <= 1) {
+            return new Tracks(tracks, false);
+        }
+        final String original = originalLanguage(player, renderer);
+        List<Track> kept = new ArrayList<>();
+        boolean originalFound = false;
+        for (Track track : tracks) {
+            if (!track.automatic()) {
+                kept.add(track);
+            } else if (original != null && baseLanguage(track.languageCode()).equals(original)) {
+                kept.add(track);
+                originalFound = true;
+            }
+        }
+        return new Tracks(kept, !originalFound);
+    }
+
+    /**
+     * @return The language of the original audio of a video, such as {@code en}, or null if it cannot be told.
+     *         The id of the original audio track ends in {@code .4} ({@code en-US.4}), and the ones that were dubbed
+     *         by a model in {@code .10}. The formats of the stream say the same in words, which is the fallback:
+     *         the track that is not dubbed by a model and is the default or called original.
+     */
+    @Nullable
+    static String originalLanguage(JSONObject player, JSONObject captionsRenderer) {
+        JSONArray audioTracks = captionsRenderer.optJSONArray("audioTracks");
+        for (int i = 0; audioTracks != null && i < audioTracks.length(); i++) {
+            JSONObject audio = audioTracks.optJSONObject(i);
+            String id = audio == null ? "" : audio.optString("audioTrackId", "");
+            if (id.endsWith(".4") && id.length() > 2) {
+                return baseLanguage(id.substring(0, id.length() - 2));
+            }
+        }
+        JSONObject streamingData = player.optJSONObject("streamingData");
+        JSONArray formats = streamingData == null ? null : streamingData.optJSONArray("adaptiveFormats");
+        for (int i = 0; formats != null && i < formats.length(); i++) {
+            JSONObject format = formats.optJSONObject(i);
+            JSONObject audio = format == null ? null : format.optJSONObject("audioTrack");
+            if (audio == null || audio.optBoolean("isAutoDubbed", false)) {
+                continue;
+            }
+            String id = audio.optString("id", "");
+            final int dot = id.lastIndexOf('.');
+            if (dot <= 0) {
+                continue;
+            }
+            if (audio.optBoolean("audioIsDefault", false)
+                    || ORIGINAL_WORD.matcher(audio.optString("displayName", "")).find()) {
+                return baseLanguage(id.substring(0, dot));
+            }
+        }
+        return null;
     }
 
     /**

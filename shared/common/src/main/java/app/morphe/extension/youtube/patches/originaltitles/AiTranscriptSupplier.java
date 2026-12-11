@@ -311,7 +311,12 @@ final class AiTranscriptSupplier {
             // The server takes a video only with the field that tells if it is public.
             return new LeaveAlone();
         }
-        AiTranscript.Track track = AiTranscript.chooseTrack(AiTranscript.parseTracks(player));
+        AiTranscript.Tracks available = AiTranscript.parseTracks(player);
+        if (available.ambiguous()) {
+            // Not even that the video has no captions is known, and the server would take it as a fact.
+            return new LeaveAlone();
+        }
+        AiTranscript.Track track = AiTranscript.chooseTrack(available.tracks());
         List<AiTranscript.Segment> segments = List.of();
         if (track != null) {
             String url = AiTranscript.captionUrl(track.baseUrl());
