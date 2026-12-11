@@ -183,4 +183,19 @@ public class AiTitleGuardsTest {
         assertFalse(AiTitleMarker.hasMarker(""));
         assertEquals("\u2726 A title", AiTitleMarker.addMarker("A title"));
     }
+
+    @Test
+    public void youTubeIsReadSignedOutAndTheTokenOfTheServerIsNeverSentToIt() throws Exception {
+        String supplier = source("originaltitles/AiTranscriptSupplier.java");
+        // No account, cookie or token goes to YouTube.
+        assertEquals(0, count(supplier, "AuthUtils"));
+        assertEquals(0, count(supplier, "\"Cookie\""));
+        assertEquals(0, count(supplier, "\"Authorization\""));
+        assertEquals(0, count(supplier, "Bearer"));
+        // And the supply is only ever sent to the server of the settings, by the request class of the server.
+        assertEquals(1, count(supplier, ".token()"));
+        assertEquals(1, count(supplier, "AiTitleRequest.supply("));
+        // Nothing here reaches the DeArrow bookkeeping.
+        assertEquals(0, count(supplier, "DeArrow"));
+    }
 }

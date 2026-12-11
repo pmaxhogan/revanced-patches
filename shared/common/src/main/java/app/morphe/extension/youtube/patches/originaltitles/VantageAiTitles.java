@@ -47,7 +47,7 @@ public final class VantageAiTitles {
     }
 
     /** The settings as typed, and checked, for one request. */
-    private record Settings(String baseUrl, String token) {
+    record Settings(String baseUrl, String token, boolean supply) {
         /** Compared with the settings the token was refused with. Never logged. */
         String fingerprint() {
             return baseUrl + '\n' + token;
@@ -80,7 +80,37 @@ public final class VantageAiTitles {
         }
         String baseUrl = AiTitleProtocol.normalizeBaseUrl(VantageAiTitleSettings.aiTitlesServerUrl.getValue());
         String token = AiTitleProtocol.normalizeToken(VantageAiTitleSettings.aiTitlesToken.getValue());
-        return baseUrl == null || token == null ? null : new Settings(baseUrl, token);
+        return baseUrl == null || token == null ? null
+                : new Settings(baseUrl, token, VantageAiTitleSettings.aiTitlesSupply.getValue());
+    }
+
+    /** The settings the server refused to be supplied with, or null. */
+    @Nullable
+    private static volatile String supplyRefusedFor;
+
+    /**
+     * @return The settings as they are now, or null if the fallback is off or has no usable address.
+     */
+    @Nullable
+    static Settings currentSettings() {
+        try {
+            return readSettings();
+        } catch (RuntimeException | LinkageError ex) {
+            return null;
+        }
+    }
+
+    /**
+     * @return If captions can be read on this phone for the server now: the setting is on, the server did not
+     *         refuse it for these settings, and the requests to the server are not paused.
+     */
+    static boolean supplyAllowed(Settings settings) {
+        if (!settings.supply()) {
+            // Turning the setting off and on again is a change of the settings.
+            supplyRefusedFor = null;
+            return false;
+        }
+        return !settings.fingerprint().equals(supplyRefusedFor) && backoff.canRequest(settings.fingerprint());
     }
 
     /**
@@ -179,7 +209,31 @@ public final class VantageAiTitles {
     }
 
     private static void apply(String videoId, Settings settings, AiTitleProtocol.Outcome outcome) {
+        apply(videoId, settings, outcome, false);
+    }
+
+    /**
+     * @param supplied If the answer is to a supply of captions, which is not answered by asking for them again.
+     */
+    private static void apply(String videoId, Settings settings, AiTitleProtocol.Outcome outcome, boolean supplied) {
         switch (outcome.kind) {
+            case NEED -> {
+                // The video stays pending while its captions are read on this phone.
+                if (!supplied && supplyAllowed(settings)
+                        && AiTranscriptSupplier.offer(videoId, outcome.retryAtSeconds)) {
+                    Logger.printInfo(() -> "AI title: the server needs the captions of " + videoId);
+                } else {
+                    store.none(videoId, outcome.retryAtSeconds * 1000);
+                    Logger.printInfo(() -> "AI title: the server cannot read " + videoId
+                            + ", looked up again after " + outcome.retryAtSeconds);
+                }
+            }
+            case SUPPLY_NOT_ALLOWED -> {
+                supplyRefusedFor = settings.fingerprint();
+                store.none(videoId, System.currentTimeMillis() + FAILED_RETRY_MILLISECONDS);
+                Logger.printInfo(() -> "AI title: the server does not take captions from this app, "
+                        + "stopped until the settings change");
+            }
             case TITLE -> {
                 store.ready(videoId, outcome.title);
                 Logger.printInfo(() -> "AI title ready for " + videoId);
@@ -206,6 +260,35 @@ public final class VantageAiTitles {
                 Logger.printInfo(() -> "AI title: no usable answer for " + videoId);
             }
         }
+    }
+
+    /** The server answered a supply of captions. */
+    static void supplyAnswered(String videoId, Settings settings, AiTitleProtocol.Outcome outcome) {
+        try {
+            apply(videoId, settings, outcome, true);
+        } catch (Exception ex) {
+            store.none(videoId, System.currentTimeMillis() + FAILED_RETRY_MILLISECONDS);
+            Logger.printInfo(() -> "AI title: failed for " + videoId, ex);
+        } finally {
+            LithoRelayoutPatch.relayoutOutdatedTexts();
+        }
+    }
+
+    /** The captions of the video were not supplied, so it is looked up again after the time the server gave. */
+    static void supplyDropped(String videoId, long retryAtSeconds) {
+        try {
+            store.none(videoId, retryAtSeconds * 1000);
+        } finally {
+            LithoRelayoutPatch.relayoutOutdatedTexts();
+        }
+    }
+
+    /** The server could not be reached with the captions: all its requests stop for a while. */
+    static void supplyNetworkError(String videoId, long retryAtSeconds, IOException ex) {
+        backoff.networkError();
+        Logger.printInfo(() -> "AI title: requests paused for "
+                + AiTitleProtocol.DEFAULT_PAUSE_SECONDS + " seconds after " + ex.getClass().getSimpleName());
+        supplyDropped(videoId, retryAtSeconds);
     }
 
     /** The videos that waited are asked about when their titles are next laid out. */
