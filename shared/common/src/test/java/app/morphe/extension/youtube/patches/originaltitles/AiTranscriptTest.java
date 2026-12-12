@@ -60,7 +60,7 @@ public class AiTranscriptTest {
         JSONObject player = new JSONObject(playerWithTracks(
                 track("https://www.youtube.com/api/timedtext?v=a&lang=en", "en", false),
                 track("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr", "en", true),
-                // Translated, and made by a model: not captions of the video.
+                // Translated, and written by a model without being automatic captions: not captions of the video.
                 track("https://www.youtube.com/api/timedtext?v=a&lang=en&tlang=de", "de", false),
                 track("https://www.youtube.com/api/timedtext?v=a&lang=en&variant=gemini", "en", false)));
         List<Track> tracks = AiTranscript.parseTracks(player).tracks();
@@ -69,6 +69,56 @@ public class AiTranscriptTest {
         assertEquals("asr", tracks.get(1).kind());
         assertTrue(AiTranscript.parseTracks(new JSONObject("{}")).tracks().isEmpty());
         assertFalse(AiTranscript.parseTracks(new JSONObject("{}")).ambiguous());
+    }
+
+    @Test
+    public void automaticCaptionsThatAreAVariantOfAModelAreTheCaptionsOfTheVideo() throws Exception {
+        // Measured on a video with dubbed audio: its only track in the original language.
+        List<Track> only = AiTranscript.parseTracks(new JSONObject(playerWithTracks(
+                track("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&variant=gemini", "en", true)))).tracks();
+        assertEquals(1, only.size());
+        assertEquals("asr", only.get(0).kind());
+        assertTrue(only.get(0).baseUrl().contains("variant=gemini"));
+
+        // Next to automatic captions in the same language that are not a variant, it is left out.
+        AiTranscript.Tracks both = AiTranscript.parseTracks(new JSONObject(playerWithTracks(
+                track("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&variant=gemini", "en", true),
+                track("https://www.youtube.com/api/timedtext?v=a&lang=en-US&kind=asr", "en-US", true),
+                track("https://www.youtube.com/api/timedtext?v=a&lang=en", "en", false))));
+        assertFalse(both.ambiguous());
+        assertEquals(2, both.tracks().size());
+        assertFalse(both.tracks().get(0).baseUrl().contains("variant=gemini"));
+        assertEquals("manual", AiTranscript.chooseTrack(both.tracks()).kind());
+
+        // A variant in another language is not the same speech and stays.
+        assertEquals(2, AiTranscript.parseTracks(new JSONObject(playerWithTracks(
+                track("https://www.youtube.com/api/timedtext?v=a&lang=de&kind=asr&variant=gemini", "de", true),
+                track("https://www.youtube.com/api/timedtext?v=a&lang=en", "en", false)))).tracks().size());
+    }
+
+    @Test
+    public void aDubbedVideoWhoseOriginalAutomaticTrackIsAVariantOfAModelHasCaptions() throws Exception {
+        // As YouTube answered on 2026-12-12: the dubs have plain automatic tracks, the original a variant.
+        JSONObject player = dubbed();
+        JSONArray tracks = renderer(player).getJSONArray("captionTracks");
+        int changed = 0;
+        for (int i = 0; i < tracks.length(); i++) {
+            JSONObject entry = tracks.getJSONObject(i);
+            if ("en".equals(entry.getString("languageCode"))) {
+                entry.put("baseUrl", entry.getString("baseUrl") + "&variant=gemini");
+                changed++;
+            }
+        }
+        assertEquals(1, changed);
+        AiTranscript.Tracks kept = AiTranscript.parseTracks(player);
+        assertFalse(kept.ambiguous());
+        assertEquals(1, kept.tracks().size());
+        Track chosen = AiTranscript.chooseTrack(kept.tracks());
+        assertNotNull(chosen);
+        assertEquals("en", chosen.languageCode());
+        assertEquals("asr", chosen.kind());
+        assertTrue(AiTranscript.captionUrl(chosen.baseUrl()).contains("variant=gemini"));
+        assertTrue(AiTranscript.captionUrl(chosen.baseUrl()).endsWith("fmt=json3"));
     }
 
     @Test

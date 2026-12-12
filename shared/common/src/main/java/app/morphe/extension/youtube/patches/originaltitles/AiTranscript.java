@@ -81,11 +81,19 @@ final class AiTranscript {
     record Tracks(List<Track> tracks, boolean ambiguous) {
     }
 
+    /** In the address of a caption track that a newer model of YouTube wrote. */
+    private static final String MODEL_VARIANT = "variant=gemini";
+
     /**
      * @return The tracks of the player response that hold captions of the video itself:
-     *         not the translated ones, and not the variants that were made by a model.
+     *         not the translated ones, and not the ones a model wrote that are not automatic captions.
      *         Where the language of the original audio of the video is known, see {@link #originalLanguage},
      *         only the tracks in that language are kept, the manual ones too.
+     *         <p>
+     *         The automatic captions of a video can themselves be a variant of a model: on a video with
+     *         dubbed audio the automatic track of the original language was measured to be one, with no
+     *         other track in that language. Such a track is the speech of the video and is kept, unless
+     *         the video also has automatic captions in that language that are not a variant.
      */
     static Tracks parseTracks(JSONObject player) throws JSONException {
         List<Track> tracks = new ArrayList<>();
@@ -101,15 +109,18 @@ final class AiTranscript {
                 continue;
             }
             String baseUrl = entry.optString("baseUrl", "");
-            if (baseUrl.isEmpty() || baseUrl.contains("variant=gemini") || baseUrl.contains("tlang=")) {
+            final boolean automatic = "asr".equals(entry.optString("kind"));
+            if (baseUrl.isEmpty() || baseUrl.contains("tlang=")
+                    || (baseUrl.contains(MODEL_VARIANT) && !automatic)) {
                 continue;
             }
             String language = entry.optString("languageCode", "");
             if (language.isEmpty()) {
                 language = languageOfUrl(baseUrl);
             }
-            tracks.add(new Track(baseUrl, language, "asr".equals(entry.optString("kind"))));
+            tracks.add(new Track(baseUrl, language, automatic));
         }
+        tracks = withoutDoubledVariants(tracks);
         // A video with several audio tracks has captions for each dub, and an automatic track for each one.
         // Only the tracks in the language of the original audio are the speech of the video itself, and a
         // video that has none has no captions, which is a fact the server can be told.
@@ -140,6 +151,30 @@ final class AiTranscript {
             }
         }
         return new Tracks(kept, true);
+    }
+
+    /**
+     * @return The tracks without the automatic ones that are a variant of a model where the video has
+     *         another automatic track in the same language: the two hold the same speech.
+     */
+    private static List<Track> withoutDoubledVariants(List<Track> tracks) {
+        List<Track> kept = new ArrayList<>();
+        for (Track track : tracks) {
+            boolean doubled = false;
+            if (track.automatic() && track.baseUrl().contains(MODEL_VARIANT)) {
+                for (Track other : tracks) {
+                    if (other.automatic() && !other.baseUrl().contains(MODEL_VARIANT)
+                            && baseLanguage(other.languageCode()).equals(baseLanguage(track.languageCode()))) {
+                        doubled = true;
+                        break;
+                    }
+                }
+            }
+            if (!doubled) {
+                kept.add(track);
+            }
+        }
+        return kept;
     }
 
     /**
