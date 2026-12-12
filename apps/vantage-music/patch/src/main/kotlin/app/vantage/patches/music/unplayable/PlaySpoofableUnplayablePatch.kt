@@ -6,6 +6,7 @@ import app.reseam.patch.after
 import app.reseam.patch.before
 import app.reseam.patch.dex.Opcode
 import app.reseam.patch.dex.fieldRef
+import app.reseam.patch.dex.literal
 import app.reseam.patch.dex.opcode
 import app.reseam.patch.dex.typeRef
 import app.reseam.patch.klass
@@ -85,6 +86,18 @@ private const val LIST_ROW_PRESENTER_STRING = "sectionControllerPosition"
 internal val listRowPresenterMethods =
     methods("list-row presenter methods") { strings(LIST_ROW_PRESENTER_STRING) }
 
+// PlaylistPanelVideoRenderer's (a queue item's) extension field number on Renderer.
+private const val QUEUE_ITEM_RENDERER_EXTENSION = 51779701L
+
+/** The static initializer that registers PlaylistPanelVideoRenderer (bxxl.<clinit> in 9.15.51). */
+internal val queueItemRendererExtension =
+    method("queue item renderer extension registration") {
+        name("<clinit>")
+        literals(QUEUE_ITEM_RENDERER_EXTENSION)
+    }
+
+private const val ACC_STATIC = 0x8
+
 /** Hooks the has-streaming-data guards. @return how many were hooked. */
 private fun PatchRuntime.hookStreamingDataGuards(): Int {
     val modelType = streamingDataModelConstructor.owner
@@ -149,6 +162,27 @@ private fun PatchRuntime.hookListRows(): Int {
     return producers.size
 }
 
+/**
+ * Hooks the check every queue item passes before it goes into the queue (omt.o in 9.15.51): no
+ * "unplayable" text, and something to play. It is the app's only static (queue item) -> boolean.
+ */
+private fun PatchRuntime.hookQueueItems() {
+    // The initializer registers two renderers. Each one's message class is loaded right before its
+    // field number, so take the last const-class in front of this one's.
+    val registration = queueItemRendererExtension.method.instructions
+    val itemClass = registration
+        .takeWhile { it.literal != QUEUE_ITEM_RENDERER_EXTENSION }
+        .lastOrNull { it.opcode == Opcode.CONST_CLASS }
+        ?.typeRef
+        ?: error("no const-class before the queue item extension number")
+
+    method("queue item check") {
+        flags(ACC_STATIC)
+        params(itemClass)
+        returns("Z")
+    }.before { UnplayableOverride.onQueueItem(param(0)) }
+}
+
 /** Diagnostics only. @return false when the hook could not be placed. */
 private fun PatchRuntime.hookPlaybackException(): Boolean {
     val handler = runCatching { playbackExceptionHandler.method }.getOrNull() ?: return false
@@ -186,6 +220,8 @@ val playSpoofableUnplayablePatch =
             val rows = hookListRows()
             if (rows == 0) error("found no list-row presenter binding a list row")
 
+            hookQueueItems()
+
             // Diagnostics only: log where each playback exception is built. A
             // miss here must not fail the patch (it is non-negotiable in the
             // Music build), so every step falls through quietly.
@@ -195,7 +231,7 @@ val playSpoofableUnplayablePatch =
             }
 
             log.info(
-                "Play videos Music marks unavailable: $guards streaming-data guard(s), $rows list-row site(s), " +
+                "Play videos Music marks unavailable: $guards streaming-data guard(s), $rows list-row site(s), queue item check, " +
                     "playback exception diagnostics ${if (exceptionHooked) "on" else "off"}",
             )
         }

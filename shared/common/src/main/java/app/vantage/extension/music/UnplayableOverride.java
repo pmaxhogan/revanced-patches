@@ -2,11 +2,13 @@ package app.vantage.extension.music;
 
 import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import app.morphe.extension.music.settings.MiscellaneousSettings;
 import app.morphe.extension.shared.settings.SettingValues;
@@ -70,13 +72,13 @@ public final class UnplayableOverride {
             byte[] original = toByteArray(playerResponse);
             if (original == null) return;
 
-            byte[] status = firstField(original, FIELD_PLAYABILITY_STATUS);
+            byte[] status = ProtoWire.firstField(original, FIELD_PLAYABILITY_STATUS);
             if (status == null) return;
-            long statusCode = firstVarint(status, FIELD_STATUS, STATUS_OK);
+            long statusCode = ProtoWire.firstVarint(status, FIELD_STATUS, STATUS_OK);
             if (statusCode != STATUS_UNPLAYABLE) return;
 
-            byte[] details = firstField(original, FIELD_VIDEO_DETAILS);
-            byte[] idBytes = details == null ? null : firstField(details, FIELD_VIDEO_ID);
+            byte[] details = ProtoWire.firstField(original, FIELD_VIDEO_DETAILS);
+            byte[] idBytes = details == null ? null : ProtoWire.firstField(details, FIELD_VIDEO_ID);
             if (idBytes == null || idBytes.length == 0) {
                 Log.w(TAG, "UNPLAYABLE response without a video id, leaving it");
                 return;
@@ -89,15 +91,15 @@ public final class UnplayableOverride {
                         + spoofDiagnosis(videoId) + "), leaving it");
                 return;
             }
-            byte[] spoofedStatus = firstField(spoofed, FIELD_PLAYABILITY_STATUS);
+            byte[] spoofedStatus = ProtoWire.firstField(spoofed, FIELD_PLAYABILITY_STATUS);
             long spoofedCode = spoofedStatus == null
-                    ? STATUS_OK : firstVarint(spoofedStatus, FIELD_STATUS, STATUS_OK);
-            if (spoofedCode != STATUS_OK || firstField(spoofed, FIELD_STREAMING_DATA) == null) {
+                    ? STATUS_OK : ProtoWire.firstVarint(spoofedStatus, FIELD_STATUS, STATUS_OK);
+            if (spoofedCode != STATUS_OK || ProtoWire.firstField(spoofed, FIELD_STREAMING_DATA) == null) {
                 Log.i(TAG, videoId + ": spoofed response is not playable either, leaving it");
                 return;
             }
 
-            byte[] merged = replaceFields(original, spoofed,
+            byte[] merged = ProtoWire.replaceFields(original, spoofed,
                     FIELD_PLAYABILITY_STATUS, FIELD_STREAMING_DATA);
             Object replacement = parseLike(playerResponse, merged);
             copyInstanceFields(replacement, playerResponse);
@@ -143,69 +145,56 @@ public final class UnplayableOverride {
         Log.w(TAG, "playback exception message=" + message);
     }
 
-    // MusicResponsiveListItemRenderer field numbers (Android InnerTube proto).
-    private static final int ROW_NAVIGATION_ENDPOINT = 5;
-    private static final int ROW_DISPLAY_POLICY = 20;
-    // Swipe actions. A greyed-out row carries a stub with no background color,
-    // which the playable-row path dereferences and crashes on, so drop it.
-    private static final int ROW_SWIPE_ACTIONS = 25;
-    private static final long DISPLAY_POLICY_GREY_OUT = 2;
-    // NavigationEndpoint.watchEndpoint extension, WatchEndpoint.videoId.
-    private static final int ENDPOINT_WATCH = 48687757;
-    private static final int WATCH_VIDEO_ID = 1;
-
-    private static final java.util.regex.Pattern THUMBNAIL_VIDEO_ID =
-            java.util.regex.Pattern.compile("/vi(?:_webp)?/([A-Za-z0-9_-]{11})/");
+    // Rows repaired in this process, by video id: a queue item for one of them takes its title from here.
+    private static final int MAX_ROWS = 500;
+    private static final Map<String, UnavailableVideo.Row> ROWS =
+            Collections.synchronizedMap(new LinkedHashMap<String, UnavailableVideo.Row>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, UnavailableVideo.Row> eldest) {
+                    return size() > MAX_ROWS;
+                }
+            });
 
     /**
-     * Injection point. Called with a list row (MusicResponsiveListItemRenderer)
-     * as its presenter binds it. A row for a video Music refuses comes greyed
-     * out, with an "unavailable" command instead of a watch endpoint, so a tap
-     * does nothing. Give it a plain watch endpoint and drop the grey-out; the
-     * tap then reaches /player, where {@link #onPlayerResponse} takes over.
+     * Injection point. Called with a list row (MusicResponsiveListItemRenderer) as its presenter binds it.
+     * A row for a video Music refuses comes greyed out, with a badge, without a menu, and with an
+     * "unavailable" command instead of a watch endpoint. {@link UnavailableVideo#repairRow} turns it into
+     * an ordinary row; a tap then reaches /player, where {@link #onPlayerResponse} takes over.
      */
     @Export
     public static void onListItem(Object row) {
         if (row == null) return;
         try {
             byte[] original = toByteArray(row);
-            if (original == null
-                    || firstVarint(original, ROW_DISPLAY_POLICY, 0) != DISPLAY_POLICY_GREY_OUT) {
-                return;
-            }
-            java.util.regex.Matcher m =
-                    THUMBNAIL_VIDEO_ID.matcher(new String(original, "ISO-8859-1"));
-            if (!m.find()) return;
-            String videoId = m.group(1);
-
-            ByteArrayOutputStream watch = new ByteArrayOutputStream();
-            writeBytesField(watch, WATCH_VIDEO_ID, videoId.getBytes("UTF-8"));
-            ByteArrayOutputStream endpoint = new ByteArrayOutputStream();
-            writeBytesField(endpoint, ENDPOINT_WATCH, watch.toByteArray());
-            ByteArrayOutputStream donor = new ByteArrayOutputStream();
-            writeBytesField(donor, ROW_NAVIGATION_ENDPOINT, endpoint.toByteArray());
-
-            byte[] merged = replaceFields(original, donor.toByteArray(),
-                    ROW_NAVIGATION_ENDPOINT, ROW_DISPLAY_POLICY, ROW_SWIPE_ACTIONS);
-            copyInstanceFields(parseLike(row, merged), row);
-            Log.i(TAG, videoId + ": un-greyed a list row Music marked unavailable");
+            UnavailableVideo.Row repaired = original == null ? null : UnavailableVideo.repairRow(original);
+            if (repaired == null) return;
+            copyInstanceFields(parseLike(row, repaired.bytes), row);
+            ROWS.put(repaired.videoId, repaired);
+            Log.i(TAG, repaired.videoId + ": un-greyed a list row Music marked unavailable and gave it a menu");
         } catch (Throwable t) {
             Log.e(TAG, "onListItem failed, leaving the row unchanged", t);
         }
     }
 
-    private static void writeVarint(ByteArrayOutputStream out, long v) {
-        while ((v & ~0x7FL) != 0) {
-            out.write((int) ((v & 0x7F) | 0x80));
-            v >>>= 7;
+    /**
+     * Injection point. Called with a queue item (PlaylistPanelVideoRenderer) right before the app checks
+     * whether it can go into the queue. "Play next" and "Add to queue" fetch the item by video id, and for
+     * a video Music refuses the server answers with a stub the app drops without a word.
+     */
+    @Export
+    public static void onQueueItem(Object item) {
+        if (item == null) return;
+        try {
+            byte[] original = toByteArray(item);
+            String videoId = original == null ? null : UnavailableVideo.refusedQueueVideo(original);
+            if (videoId == null) return;
+            UnavailableVideo.Row row = ROWS.get(videoId);
+            copyInstanceFields(parseLike(item, UnavailableVideo.repairQueueItem(original, row)), item);
+            Log.i(TAG, videoId + ": kept a queue item Music marked unplayable"
+                    + (row == null ? " (no row seen, so no title)" : ""));
+        } catch (Throwable t) {
+            Log.e(TAG, "onQueueItem failed, leaving the item unchanged", t);
         }
-        out.write((int) v);
-    }
-
-    private static void writeBytesField(ByteArrayOutputStream out, int number, byte[] value) {
-        writeVarint(out, ((long) number << 3) | WIRE_LEN);
-        writeVarint(out, value.length);
-        out.write(value, 0, value.length);
     }
 
     private static boolean isSpoofInBuild() {
@@ -333,105 +322,5 @@ public final class UnplayableOverride {
                 f.set(target, f.get(source));
             }
         }
-    }
-
-    // ---- protobuf wire format ----
-
-    private static final int WIRE_VARINT = 0;
-    private static final int WIRE_I64 = 1;
-    private static final int WIRE_LEN = 2;
-    private static final int WIRE_I32 = 5;
-
-    /** One top-level field: [start, end) covers tag + value; value is [valueStart, end). */
-    private static final class Span {
-        int number, wireType, start, valueStart, end;
-    }
-
-    private static long readVarint(byte[] b, int[] pos) {
-        long result = 0;
-        int shift = 0;
-        while (true) {
-            byte x = b[pos[0]++];
-            result |= (long) (x & 0x7f) << shift;
-            if ((x & 0x80) == 0) return result;
-            shift += 7;
-            if (shift > 63) throw new IllegalArgumentException("malformed varint");
-        }
-    }
-
-    /** Reads the field at pos[0], or returns null at the end of the buffer. */
-    private static Span next(byte[] b, int[] pos) {
-        if (pos[0] >= b.length) return null;
-        Span s = new Span();
-        s.start = pos[0];
-        long tag = readVarint(b, pos);
-        s.number = (int) (tag >>> 3);
-        s.wireType = (int) (tag & 7);
-        switch (s.wireType) {
-            case WIRE_VARINT:
-                s.valueStart = pos[0];
-                readVarint(b, pos);
-                break;
-            case WIRE_I64:
-                s.valueStart = pos[0];
-                pos[0] += 8;
-                break;
-            case WIRE_LEN: {
-                long len = readVarint(b, pos);
-                s.valueStart = pos[0];
-                pos[0] += (int) len;
-                break;
-            }
-            case WIRE_I32:
-                s.valueStart = pos[0];
-                pos[0] += 4;
-                break;
-            default:
-                throw new IllegalArgumentException("unsupported wire type " + s.wireType);
-        }
-        if (pos[0] > b.length) throw new IllegalArgumentException("truncated field " + s.number);
-        s.end = pos[0];
-        return s;
-    }
-
-    private static byte[] firstField(byte[] b, int number) {
-        int[] pos = {0};
-        for (Span s; (s = next(b, pos)) != null; ) {
-            if (s.number == number && s.wireType == WIRE_LEN) {
-                byte[] out = new byte[s.end - s.valueStart];
-                System.arraycopy(b, s.valueStart, out, 0, out.length);
-                return out;
-            }
-        }
-        return null;
-    }
-
-    private static long firstVarint(byte[] b, int number, long absent) {
-        int[] pos = {0};
-        for (Span s; (s = next(b, pos)) != null; ) {
-            if (s.number == number && s.wireType == WIRE_VARINT) {
-                return readVarint(b, new int[]{s.valueStart});
-            }
-        }
-        return absent;
-    }
-
-    /** {@code base} without the given fields, followed by those fields as they appear in {@code donor}. */
-    private static byte[] replaceFields(byte[] base, byte[] donor, int... numbers) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream(base.length + donor.length);
-        int[] pos = {0};
-        for (Span s; (s = next(base, pos)) != null; ) {
-            if (!contains(numbers, s.number)) out.write(base, s.start, s.end - s.start);
-        }
-        pos[0] = 0;
-        for (Span s; (s = next(donor, pos)) != null; ) {
-            if (contains(numbers, s.number)) out.write(donor, s.start, s.end - s.start);
-        }
-        return out.toByteArray();
-    }
-
-    private static boolean contains(int[] values, int v) {
-        for (int x : values) if (x == v) return true;
-        return false;
     }
 }
