@@ -7,5 +7,5 @@
     <string name="long_track_seek_buttons_minimum_minutes">Minimum length (minutes)</string>
     <string name="long_track_seek_buttons_minimum_minutes_description">Tracks longer than this get the seek buttons. 1 to 600.</string>
     <string name="play_unplayable">Play videos Music marks unavailable</string>
-    <string name="play_unplayable_description">Plays a video that YouTube Music\'s own player API refuses as \"This video is not available\" when the client used by Spoof video streams can play it. Needs Spoof video streams; does nothing without it.</string>
+    <string name="play_unplayable_description">Plays a video that YouTube Music\'s own player API refuses as \"This video is not available\" when the client used by Spoof video streams can play it. Such a video also loses its badge in a list and gets the menu of a normal one (play next, add to queue, save to playlist). Needs Spoof video streams; does nothing without it.</string>
 </resources>
