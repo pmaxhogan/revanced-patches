@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="cut_off_downloads">Stream past cut-off downloads</string>
+    <string name="cut_off_downloads_description">Streams the rest of a song whose download ended early, where the app stops with an error each time it reaches the end of the saved part. The download of a song saved by itself is then removed, so it can be saved again.</string>
     <string name="keep_playback">Keep playback on activity destroy</string>
     <string name="keep_playback_description">Keeps background playback and its media foreground service alive when the system destroys MusicActivity to reclaim memory. A user-initiated close (back press or swipe from recents) still stops playback.</string>
     <string name="long_track_seek_buttons">Seek buttons for long tracks</string>
