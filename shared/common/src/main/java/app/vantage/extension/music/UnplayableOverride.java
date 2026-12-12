@@ -197,6 +197,12 @@ public final class UnplayableOverride {
         }
     }
 
+    /** Injection point (diagnostic only). Called when a video starts without a playback stats client. */
+    @Export
+    public static void onStatsClientSkipped() {
+        Log.i(TAG, "no playback tracking addresses in the response, playing without a stats client");
+    }
+
     private static boolean isSpoofInBuild() {
         Boolean included = spoofIncluded;
         if (included == null) {

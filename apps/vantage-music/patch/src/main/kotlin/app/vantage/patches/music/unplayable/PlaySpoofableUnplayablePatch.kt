@@ -7,6 +7,7 @@ import app.reseam.patch.before
 import app.reseam.patch.dex.Opcode
 import app.reseam.patch.dex.fieldRef
 import app.reseam.patch.dex.literal
+import app.reseam.patch.dex.methodRef
 import app.reseam.patch.dex.opcode
 import app.reseam.patch.dex.typeRef
 import app.reseam.patch.klass
@@ -98,6 +99,13 @@ internal val queueItemRendererExtension =
 
 private const val ACC_STATIC = 0x8
 
+/**
+ * The methods that check for the playback tracking addresses before they build the playback stats
+ * client (baof.h and baof.k in 9.15.51).
+ */
+internal val statsAddressChecks =
+    methods("playback stats address checks") { strings("Missing QoE or Vss base url") }
+
 /** Hooks the has-streaming-data guards. @return how many were hooked. */
 private fun PatchRuntime.hookStreamingDataGuards(): Int {
     val modelType = streamingDataModelConstructor.owner
@@ -183,6 +191,54 @@ private fun PatchRuntime.hookQueueItems() {
     }.before { UnplayableOverride.onQueueItem(param(0)) }
 }
 
+private val NULL_TESTS = setOf(Opcode.IF_EQZ, Opcode.IF_NEZ)
+
+/**
+ * Music's answer for a refused video has no playback tracking addresses. The app checks for them in
+ * two of the three places that build the stats client. The third one runs when a video that sits
+ * paused in the player gets its first Play (restored after a restart, or put there by "Play next"
+ * with nothing playing), and crashes the app. This puts the same check into the factory all three
+ * call; a missing stats client is a state the app handles everywhere.
+ */
+private fun PatchRuntime.hookStatsClientFactory() {
+    val checks = statsAddressChecks.all.map { it.method.instructions }
+
+    // `if (response.stats().x == null || response.stats().y == null)`: the first two fields that are
+    // read off the result of a getter without parameters and tested right away.
+    val (statsGetter, addressFields) = checks.map { code ->
+        val getters = code.filter { it.opcode == Opcode.INVOKE_INTERFACE }.mapNotNull { it.methodRef }
+        val fields = code.indices
+            .filter { code[it].opcode == Opcode.IGET_OBJECT && code.getOrNull(it + 1)?.opcode in NULL_TESTS }
+            .mapNotNull { code[it].fieldRef }
+            .filter { field -> getters.any { it.proto == "()${field.definingClass}" } }
+            .take(2)
+        if (fields.size != 2) error("expected two tested address fields, found ${fields.size}")
+        getters.first { it.proto == "()${fields[0].definingClass}" } to fields
+    }.distinct().singleOrNull() ?: error("the playback stats address checks do not agree on the address fields")
+
+    // The factory takes (session, response, nonce, kind) and every one of the checks calls it.
+    val factoryParams = listOf("Ljava/lang/String;", statsGetter.definingClass, "Ljava/lang/String;", "I")
+    val factory = checks.map { code ->
+        code.filter { it.opcode == Opcode.INVOKE_VIRTUAL }
+            .mapNotNull { it.methodRef }
+            .filter { it.proto.startsWith("(${factoryParams.joinToString("")})L") }
+            .toSet()
+    }.reduce { a, b -> a intersect b }.singleOrNull() ?: error("expected one playback stats client factory")
+
+    klass(factory.definingClass).method("playback stats client factory") {
+        name(factory.name)
+        params(*factoryParams.toTypedArray())
+    }.before {
+        val addresses = param(1).callInterface(statsGetter.definingClass, statsGetter.name, statsGetter.proto)
+        addressFields.forEach { field ->
+            whenNull(addresses.field(field)) {
+                UnplayableOverride.onStatsClientSkipped()
+                returnNull()
+            }
+        }
+    }
+}
+
 /** Diagnostics only. @return false when the hook could not be placed. */
 private fun PatchRuntime.hookPlaybackException(): Boolean {
     val handler = runCatching { playbackExceptionHandler.method }.getOrNull() ?: return false
@@ -221,6 +277,7 @@ val playSpoofableUnplayablePatch =
             if (rows == 0) error("found no list-row presenter binding a list row")
 
             hookQueueItems()
+            hookStatsClientFactory()
 
             // Diagnostics only: log where each playback exception is built. A
             // miss here must not fail the patch (it is non-negotiable in the
@@ -231,7 +288,7 @@ val playSpoofableUnplayablePatch =
             }
 
             log.info(
-                "Play videos Music marks unavailable: $guards streaming-data guard(s), $rows list-row site(s), queue item check, " +
+                "Play videos Music marks unavailable: $guards streaming-data guard(s), $rows list-row site(s), queue item check, stats check, " +
                     "playback exception diagnostics ${if (exceptionHooked) "on" else "off"}",
             )
         }

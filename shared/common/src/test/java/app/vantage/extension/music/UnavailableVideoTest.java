@@ -119,6 +119,23 @@ public class UnavailableVideoTest {
         assertEquals("one menu", 1, ProtoWire.all(repaired, MENU).size());
     }
 
+    /** The menu's title block is its first item; nothing may go above it. */
+    @Test
+    public void newItemsGoBelowTheMenusHeader() {
+        byte[] header = new ProtoWire.Writer().message(153515154, new ProtoWire.Writer()
+                .string(1, "panel_header.eml-fe|0123456789abcdef")).toByteArray();
+        byte[] remove = new ProtoWire.Writer().message(66441155, new ProtoWire.Writer()
+                .bytes(1, text("Remove from playlist"))).toByteArray();
+        byte[] menu = new ProtoWire.Writer().message(MENU, new ProtoWire.Writer().message(MENU_RENDERER,
+                new ProtoWire.Writer().bytes(1, header).bytes(1, remove))).toByteArray();
+        List<byte[]> items = menuItems(UnavailableVideo.repairRow(
+                ProtoWire.replaceFields(row(true).toByteArray(), menu, MENU)).bytes);
+        assertEquals(7, items.size());
+        assertArrayEquals(header, items.get(0));
+        assertEquals("Play next", labels(items.subList(1, 2)).get(0));
+        assertArrayEquals(remove, items.get(6));
+    }
+
     @Test
     public void aMenuThatCanAlreadyQueueIsLeftAlone() {
         byte[] menu = new ProtoWire.Writer().message(MENU, new ProtoWire.Writer().message(MENU_RENDERER,

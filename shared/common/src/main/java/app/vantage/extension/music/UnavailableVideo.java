@@ -1,6 +1,7 @@
 package app.vantage.extension.music;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -60,6 +61,8 @@ final class UnavailableVideo {
     private static final int ITEM_ICON = 2;
     private static final int ITEM_ENDPOINT = 3;
     private static final int ACCESSIBILITY_DATA = 75730170;
+    // The title block on top of a menu is an item too: an element with this template name.
+    private static final String MENU_HEADER_TEMPLATE = "panel_header";
 
     private static final int ICON_MIX = 17;
     private static final int ICON_ADD_TO_PLAYLIST = 46;
@@ -167,13 +170,15 @@ final class UnavailableVideo {
                 QUEUE_THUMBNAIL, QUEUE_LENGTH, QUEUE_UNPLAYABLE_TEXT, QUEUE_SHORT_BYLINE, QUEUE_MENU);
     }
 
-    /** The menu of a playable video, put in front of whatever items the server did send. */
+    /** The menu of a playable video: its items go above those the server did send, but below a title block. */
     private static byte[] menu(String videoId, byte[] existing) {
         byte[] renderer = existing == null ? null : ProtoWire.firstField(existing, MENU_RENDERER);
         if (renderer != null && ProtoWire.mentionsField(renderer, ENDPOINT_QUEUE_ADD)) return existing;
 
-        Writer items = new Writer()
-                .message(MENU_ITEMS, item(MENU_SERVICE_ITEM, "Play next", ICON_PLAY_NEXT,
+        List<byte[]> sent = renderer == null ? new ArrayList<>() : ProtoWire.all(renderer, MENU_ITEMS);
+        Writer items = new Writer();
+        if (!sent.isEmpty() && isMenuHeader(sent.get(0))) items.bytes(MENU_ITEMS, sent.remove(0));
+        items.message(MENU_ITEMS, item(MENU_SERVICE_ITEM, "Play next", ICON_PLAY_NEXT,
                         queueAdd(videoId, QUEUE_POSITION_NEXT, "Song will play next")))
                 .message(MENU_ITEMS, item(MENU_SERVICE_ITEM, "Add to queue", ICON_ADD_TO_QUEUE,
                         queueAdd(videoId, QUEUE_POSITION_END, "Song added to queue")))
@@ -185,13 +190,18 @@ final class UnavailableVideo {
                 .message(MENU_ITEMS, item(MENU_NAVIGATION_ITEM, "Share", ICON_SHARE,
                         new Writer().message(ENDPOINT_SHARE_ENTITY, new Writer()
                                 .string(1, shareEntity(videoId)).varint(6, 1))));
+        for (byte[] item : sent) items.bytes(MENU_ITEMS, item);
         if (renderer != null) {
-            items.raw(renderer);
+            items.raw(ProtoWire.replaceFields(renderer, new byte[0], MENU_ITEMS));
         } else {
             items.message(MENU_ACCESSIBILITY, new Writer()
                     .message(ACCESSIBILITY_DATA, new Writer().string(2, "Action menu")));
         }
         return new Writer().message(MENU_RENDERER, items).toByteArray();
+    }
+
+    private static boolean isMenuHeader(byte[] item) {
+        return new String(item, StandardCharsets.ISO_8859_1).contains(MENU_HEADER_TEMPLATE);
     }
 
     private static Writer item(int type, String label, int icon, Writer endpoint) {
