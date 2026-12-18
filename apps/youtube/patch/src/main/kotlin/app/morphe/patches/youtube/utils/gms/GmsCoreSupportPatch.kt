@@ -10,6 +10,8 @@
 
 package app.morphe.patches.youtube.utils.gms
 
+import app.reseam.gmscore.settings.GmsCoreSettings
+
 import app.reseam.patch.settings.section
 import app.morphe.patches.youtube.utils.settings.youtubeSettings
 import app.morphe.patches.youtube.utils.settings.YouTubeSettingsLayout
@@ -36,7 +38,7 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
     fromPackageName = YOUTUBE_PACKAGE_NAME,
     spoofedPackageSignature = "24bb24c05e47e0aefa68a58a766179d9b613a600",
     mainActivityOnCreateFingerprint = mainActivityFingerprint,
-    block = {
+    block = { knownToKeyring ->
         dependsOn(
             sharedExtensionPatch,
             deviceComplianceCheckPatch,
@@ -53,11 +55,20 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
             youtubeSettings,
             section(
                 YouTubeSettingsPages.spoofVideoStreamsScreen,
-                YouTubeSettingsStrings.sectionMorpheSpoofVideoStreamsScreenTitle,
+                YouTubeSettingsStrings.sectionRevancedSpoofVideoStreamsScreenTitle,
                 YouTubeSharedSettings.spoofVideoStreams.copy(default = true),
             ),
             *YouTubeSettingsLayout.GMS_CORE_SETTINGS,
         )
+        settings(youtubeSettings) {
+            val baseSignIn = GmsCoreSettings.googleSignIn
+            val signIn = if (knownToKeyring()) baseSignIn else baseSignIn.copy(
+                default = "gmscore", choices = baseSignIn.choices.filter { it.value != "play_services" },
+            )
+            listOf(
+                section(YouTubeSettingsPages.misc, YouTubeSettingsStrings.sectionRevancedPreferenceScreenMiscTitle, signIn),
+            )
+        }
     },
     executeBlock = { packageName, _ ->
         updatePackageName(packageName)

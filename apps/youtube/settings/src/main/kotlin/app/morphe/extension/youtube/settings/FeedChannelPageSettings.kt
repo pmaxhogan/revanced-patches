@@ -15,6 +15,7 @@ object FeedChannelPageSettings : SettingsGroup(YouTubeSettingsStrings) {
     val hideChannelTabFilterStrings by
         text(
             default = "",
+            multiline = true,
             key = "revanced_hide_channel_tab_filter_strings",
             showValue = false,
         )
@@ -27,7 +28,7 @@ object FeedChannelPageSettings : SettingsGroup(YouTubeSettingsStrings) {
     val hideGetPremiumButton by
         toggle(
             default = false,
-            key = "morphe_hide_get_premium_button",
+            key = "revanced_hide_get_premium_button",
             takesEffect = TakesEffect.IMMEDIATELY,
         )
     val hideJoinButtonInChannelPage by
