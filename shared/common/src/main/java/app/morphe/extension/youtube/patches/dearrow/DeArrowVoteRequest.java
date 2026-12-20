@@ -173,7 +173,7 @@ final class DeArrowVoteRequest {
     @Nullable
     static String voteTitle(String videoId, String title, boolean original, boolean downvote, long videoLength) {
         if (original && VantageAiTitles.isAiTitle(videoId, title)) {
-            return YouTubeSettingsStrings.INSTANCE.morpheDearrowVoteFailedReason("an AI title is not the original title");
+            return YouTubeSettingsStrings.INSTANCE.revancedDearrowVoteFailedReason("an AI title is not the original title");
         }
         try {
             JSONObject titleJson = new JSONObject();
