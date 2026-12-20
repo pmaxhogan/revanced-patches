@@ -6,7 +6,7 @@
 # written as it is in the Kotlin source (false, true, "ORIGINAL").
 # The script fails the build unless the key is declared exactly once with that upstream
 # default, so an upstream rename or default change is caught loudly instead of silently dropped.
-morphe_dearrow_titles	false	true
+revanced_dearrow_titles	false	true
 revanced_alt_thumbnail_home	"ORIGINAL"	"DEARROW"
 revanced_alt_thumbnail_player	"ORIGINAL"	"DEARROW"
 revanced_alt_thumbnail_search	"ORIGINAL"	"DEARROW"

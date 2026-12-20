@@ -1,5 +1,7 @@
 package app.morphe.patches.music.utils.gms
 
+import app.reseam.gmscore.settings.GmsCoreSettings
+
 import app.morphe.extension.shared.settings.BaseAppSettings
 import app.reseam.patch.settings.section
 import app.morphe.patches.music.utils.settings.musicSettings
@@ -24,7 +26,7 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
     fromPackageName = YOUTUBE_MUSIC_PACKAGE_NAME,
     spoofedPackageSignature = "afb0fed5eeaebdd86f56a97742f4b6b33ef59875",
     mainActivityOnCreateFingerprint = mainActivityFingerprint,
-    block = {
+    block = { knownToKeyring ->
         dependsOn(
             sharedExtensionPatch,
             spoofUserAgentPatch,
@@ -46,10 +48,20 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
                 BaseAppSettings.gmsShowDialog,
             ),
         )
+        settings(musicSettings) {
+            val baseSignIn = GmsCoreSettings.googleSignIn
+            val signIn = if (knownToKeyring()) baseSignIn else baseSignIn.copy(
+                default = "gmscore", choices = baseSignIn.choices.filter { it.value != "play_services" },
+            )
+            listOf(
+                section(misc, misc.title, signIn),
+            )
+        }
     },
     executeBlock = { packageName, packageNameYouTube ->
         fixFileProviderAuthority(packageNameYouTube, packageName)
         allowCastingToAudioOnlyDevices()
+        fixCastRoutesAndQueue()
         searchDeviceFilesWithMediaProvider()
 
         GMSCORE_SUPPORT.markIncluded()

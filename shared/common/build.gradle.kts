@@ -20,12 +20,14 @@ plugins {
 }
 
 dependencies {
+    compileOnly(project(":shared:gmscore"))
     reseamSettings(project(":apps:youtube:settings"))
     reseamSettings(project(":apps:youtube-music:settings"))
     reseamSettings(project(":apps:vantage-youtube:settings"))
     compileOnly("androidx.annotation:annotation:1.11.0")
     compileOnly("androidx.core:core-ktx:1.13.1")
 
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.javascriptengine:javascriptengine:1.1.1")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("org.apache.commons:commons-collections4:4.6.0")
@@ -35,6 +37,7 @@ dependencies {
     implementation("com.google.protobuf:protobuf-javalite:4.36.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
     testImplementation("net.sf.kxml:kxml2:2.3.0")
     testImplementation("org.json:json:20240303")
 }
@@ -186,5 +189,15 @@ abstract class RelocatePcmRuntime : DefaultTask() {
         jar.write(writer.toByteArray())
         jar.closeEntry()
         return changes
+    }
+}
+
+// Retain the shared WebKit APIs used by the isolated Google WebView login without duplicate dex.
+tasks.named("shrinkDependencies") {
+    dependsOn(":shared:gmscore:relocateKotlin")
+    withGroovyBuilder {
+        (getProperty("roots") as ConfigurableFileCollection).from(
+            project(":shared:gmscore").layout.buildDirectory.dir("reseam/relocated")
+        )
     }
 }
