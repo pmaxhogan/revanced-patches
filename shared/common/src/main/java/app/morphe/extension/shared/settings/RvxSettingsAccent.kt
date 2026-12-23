@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import java.lang.ref.WeakReference
 import android.graphics.Color
 import android.view.View
+import android.widget.TextView
 import app.morphe.extension.shared.utils.BaseThemeUtils
 import app.reseam.runtime.Export
 import app.reseam.runtime.ReseamBundle
@@ -102,9 +103,18 @@ object RvxSettingsAccent {
 
     @JvmStatic
     @Export
-    fun palette(bundle: ReseamBundle, ui: Ui, music: Boolean): JSONObject? {
+    fun styleHeading(label: TextView, bundle: ReseamBundle, ui: Ui) {
+        if (!RvxSettingsUi.owns(bundle.name)) return
+        val appTheme = YouTubeSharedSettings.settingsUseAppTheme
+        val useAppTheme = bundle.settings.getBoolean(appTheme.key, appTheme.default)
+        label.setTextColor(if (useAppTheme) BaseThemeUtils.getAppForegroundColor() else ui.colors.primary)
+    }
+
+    @JvmStatic
+    @Export
+    fun palette(bundle: ReseamBundle, ui: Ui): JSONObject? {
         if (!RvxSettingsUi.owns(bundle.name)) return null
-        val accent = if (music) YouTubeSharedSettings.settingsAccentColor else YouTubeAccent.settingsAccentColor
+        val accent = YouTubeSharedSettings.settingsAccentColor
         val seed = bundle.settings.getColor(accent.key, accent.default)
         val appTheme = YouTubeSharedSettings.settingsUseAppTheme
         val useAppTheme = bundle.settings.getBoolean(appTheme.key, appTheme.default)

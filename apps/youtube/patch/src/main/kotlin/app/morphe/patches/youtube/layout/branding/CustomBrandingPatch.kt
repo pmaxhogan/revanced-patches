@@ -98,17 +98,16 @@ private val availableIcon = listOf(
     BrandingIcon("revancify_red", "Revancify Red", true),
     BrandingIcon(
         "rvx_system", "RVX (System)", hasAdaptiveLayers = false, hasLauncherResource = true,
-        hasCustomHeader = false, systemVariants = BrandingIcon.SystemVariants(light = "rvx_white", dark = "rvx_black"),
+        systemVariants = BrandingIcon.SystemVariants(light = "rvx_white", dark = "rvx_black"),
     ),
-    BrandingIcon("rvx_black", "RVX Black", hasAdaptiveLayers = true, hasMonochromeLayers = false, hasCustomHeader = false),
-    BrandingIcon("rvx_white", "RVX White", hasAdaptiveLayers = true, hasMonochromeLayers = false, hasCustomHeader = false),
+    BrandingIcon("rvx_black", "RVX Black", hasAdaptiveLayers = true, hasMonochromeLayers = false),
+    BrandingIcon("rvx_white", "RVX White", hasAdaptiveLayers = true, hasMonochromeLayers = false),
     BrandingIcon(
         "rvx_newyear_system", "RVX Christmas (System)", hasAdaptiveLayers = false, hasLauncherResource = true,
-        hasCustomHeader = false,
         systemVariants = BrandingIcon.SystemVariants(light = "rvx_newyear_white", dark = "rvx_newyear_black"),
     ),
-    BrandingIcon("rvx_newyear_black", "RVX Christmas Black", hasAdaptiveLayers = true, hasMonochromeLayers = false, hasCustomHeader = false),
-    BrandingIcon("rvx_newyear_white", "RVX Christmas White", hasAdaptiveLayers = true, hasMonochromeLayers = false, hasCustomHeader = false),
+    BrandingIcon("rvx_newyear_black", "RVX Christmas Black", hasAdaptiveLayers = true, hasMonochromeLayers = false),
+    BrandingIcon("rvx_newyear_white", "RVX Christmas White", hasAdaptiveLayers = true, hasMonochromeLayers = false),
     BrandingIcon("squid_game", "Squid Game", true),
     BrandingIcon("vanced_black", "Vanced Black", hasAdaptiveLayers = true, hasMonochromeLayers = false),
     BrandingIcon("vanced_light", "Vanced Light", hasAdaptiveLayers = true, hasMonochromeLayers = false),
@@ -244,7 +243,7 @@ val customBrandingPatch = patch(CUSTOM_BRANDING_FOR_YOUTUBE.title) {
     )
     val appIconOption = stringOption(
         key = "appIcon",
-        default = "rvx_system",
+        default = "original",
         presets = listOf(OptionPreset(YouTubePatchStrings.customBrandingAppIconStock, "original")) +
             availableIcon.map { OptionPreset(iconOptionLabels.getValue(it.key), it.key) } +
             OptionPreset(YouTubePatchStrings.customBrandingAppIconCustom, "custom"),

@@ -17,6 +17,10 @@ import app.reseam.gmscore.bindings.PlayServicesProvider
 import app.reseam.gmscore.bindings.SignInChoiceActivity
 import app.reseam.gmscore.bindings.GmsCoreSupport as SignInSupport
 import app.reseam.patches.gmscore.playServicesSignIn
+import app.reseam.patches.gmscore.receivePushMessages
+import app.reseam.patches.gmscore.webViewSignIn
+import app.reseam.gmscore.settings.GmsCoreSettings
+import app.reseam.patch.settings.ChoiceSetting
 import app.reseam.patch.className
 import app.morphe.extension.shared.patches.bindings.GmsCoreSupport
 import app.morphe.extension.shared.patches.bindings.PatchStatus
@@ -47,12 +51,13 @@ import app.reseam.patch.settings.StringRef
 import app.reseam.patch.settings.onAction
 import app.reseam.patch.OptionPreset
 
-private val PACKAGE_NAME_REGEX = Regex("^[a-z]\\w*(\\.[a-z]\\w*)+\$")
+private val PACKAGE_NAME_REGEX = Regex("^[a-z]\\w*(\\.[a-z]\\w*)+$")
 
 private const val GMS_CORE_ORIGINAL_VENDOR_GROUP_ID = "com.google"
 private const val GMS_CORE_REVANCED_VENDOR_GROUP_ID = "app.revanced"
 private const val GMS_CORE_VANCED_VENDOR_GROUP_ID = "com.mgoogle"
 private const val GMS_CORE_RESEAM_VENDOR_GROUP_ID = "app.reseam"
+
 private const val CLONE_PACKAGE_NAME_YOUTUBE = "bill.youtube"
 private const val DEFAULT_PACKAGE_NAME_YOUTUBE = "anddea.youtube"
 private const val KEYRING_PACKAGE_NAME_YOUTUBE = "app.reseam.android.youtube"
@@ -61,8 +66,7 @@ internal const val ORIGINAL_PACKAGE_NAME_YOUTUBE = "com.google.android.youtube"
 private const val CLONE_PACKAGE_NAME_YOUTUBE_MUSIC = "bill.youtube.music"
 private const val DEFAULT_PACKAGE_NAME_YOUTUBE_MUSIC = "anddea.youtube.music"
 private const val KEYRING_PACKAGE_NAME_YOUTUBE_MUSIC = "app.reseam.android.apps.youtube.music"
-internal const val ORIGINAL_PACKAGE_NAME_YOUTUBE_MUSIC =
-    "com.google.android.apps.youtube.music"
+internal const val ORIGINAL_PACKAGE_NAME_YOUTUBE_MUSIC = "com.google.android.apps.youtube.music"
 
 private const val ILLEGAL_STATE_EXCEPTION = "Ljava/lang/IllegalStateException;"
 
@@ -82,7 +86,9 @@ fun gmsCoreSupportPatch(
     fromPackageName: String,
     spoofedPackageSignature: String,
     mainActivityOnCreateFingerprint: MethodTarget,
-    block: PatchBuilder.(knownToKeyring: PatchRuntime.() -> Boolean) -> Unit,
+    webViewEnabled: () -> Boolean,
+    block: PatchBuilder.() -> Unit,
+    registerSettings: (ChoiceSetting?) -> Unit,
     executeBlock: PatchRuntime.(packageName: String, packageNameYouTube: String) -> Unit = { _, _ -> },
 ) = patch(name) {
     description(description)
@@ -156,7 +162,31 @@ fun gmsCoreSupportPatch(
         else -> error("Unknown package name: $fromPackageName")
     }
 
-    block { knownToKeyring() }
+    block()
+
+    // The optional WebView patch depends on this patch, so resolve its inclusion after it runs.
+    afterDependents {
+        val webView = webViewEnabled()
+        val keyring = knownToKeyring()
+        Packages.hasWebViewSignIn.implement { returnValue(bool(webView)) }
+        val packageName = if (fromPackageName == ORIGINAL_PACKAGE_NAME_YOUTUBE)
+            options[packageNameYouTubeOption] else options[packageNameYouTubeMusicOption]
+        webViewSignIn(packageName, spoofedPackageSignature, webView)
+        val base = GmsCoreSettings.googleSignIn
+        val choices = base.choices.filter {
+            when (it.value) {
+                "play_services" -> keyring
+                "webview" -> webView
+                else -> true
+            }
+        }
+        registerSettings(if (choices.size > 1) base.copy(choices = choices) else null)
+        if (keyring || webView) {
+            manifest.addActivity(className(SignInChoiceActivity.descriptor)) {
+                this["android:theme"] = "@android:style/Theme.Translucent.NoTitleBar"
+            }
+        }
+    }
 
     execute {
         val gmsCoreVendorGroupId = options[gmsCoreVendorGroupIdOption]
@@ -185,7 +215,7 @@ fun gmsCoreSupportPatch(
         val manifestTransformations = listOf(
             "$fromPackageName.permission.C2D_MESSAGE" to "$packageName.permission.C2D_MESSAGE",
             "$fromPackageName.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" to "$packageName.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
-            "com.google.android.c2dm" to "$gmsCoreVendorGroupId.android.c2dm",
+            "com.google.android.c2dm.permission." to "$gmsCoreVendorGroupId.android.c2dm.permission.",
             "com.google.android.gms.permission.AD_ID" to "$gmsCoreVendorGroupId.android.gms.permission.AD_ID",
             "com.google.android.libraries.photos.api.mars" to "$gmsCoreVendorGroupId.android.apps.photos.api.mars",
             "com.google.android.providers.gsf.permission.READ_GSERVICES" to "$gmsCoreVendorGroupId.android.providers.gsf.permission.READ_GSERVICES",
@@ -262,10 +292,8 @@ fun gmsCoreSupportPatch(
         Packages.originalPackageName.implement { returnValue(string(fromPackageName)) }
         val knownToKeyring = knownToKeyring()
         Packages.isKnownToKeyring.implement { returnValue(bool(knownToKeyring)) }
-        playServicesSignIn(servedNames, servedUris, permissions, packageName, knownToKeyring, spoofedPackageSignature)
-        manifest.addActivity(className(SignInChoiceActivity.descriptor)) {
-            this["android:theme"] = "@android:style/Theme.Translucent.NoTitleBar"
-        }
+        playServicesSignIn(servedNames, servedUris, permissions, packageName, knownToKeyring)
+        receivePushMessages(gmsCoreVendorGroupId)
 
         listOf("$fromPackageName.SuggestionProvider", "$fromPackageName.fileprovider").forEach {
             bytecode.replaceAllStrings(it, it.replace(fromPackageName, packageName))
@@ -368,6 +396,18 @@ fun gmsCoreSupportPatch(
         methods("Cast SDK completion") {
             strings("Error fetching CastContext.")
         }.forEach {
+            // DefaultCastSdkClient squares the multiplier on every failure. Bound it
+            // before the field write so repeated failures cannot wrap it to zero.
+            points {
+                opcode(Opcode.IGET_WIDE)
+                then { opcode(Opcode.MUL_LONG_2ADDR) }
+                then { opcode(Opcode.IPUT_WIDE) }
+            }.all.forEach { store ->
+                store.previous { opcode(Opcode.MUL_LONG_2ADDR) }.captureAs("multiplier", "J").after {
+                    capture("multiplier").assign(GmsCoreSupport.castRequestFailed(thisObject, capture("multiplier")))
+                }
+            }
+
             val client = owner
             methods("Initialize Cast SDK client") {
                 inClass(klass(client)); returns("V"); params()
@@ -449,7 +489,6 @@ private object Constants {
      * All intent actions.
      */
     val ACTIONS = setOf(
-        "com.google.android.c2dm.intent.RECEIVE",
         "com.google.android.c2dm.intent.REGISTER",
         "com.google.android.c2dm.intent.REGISTRATION",
         "com.google.android.c2dm.intent.UNREGISTER",
@@ -676,7 +715,6 @@ private object Constants {
         // C2DM / GCM
         "com.google.android.c2dm.intent.REGISTER",
         "com.google.android.c2dm.intent.REGISTRATION",
-        "com.google.android.c2dm.intent.RECEIVE",
         "com.google.iid.TOKEN_REQUEST",
 
         // people

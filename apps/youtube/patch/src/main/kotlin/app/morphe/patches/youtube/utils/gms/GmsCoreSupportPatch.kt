@@ -10,7 +10,9 @@
 
 package app.morphe.patches.youtube.utils.gms
 
-import app.reseam.gmscore.settings.GmsCoreSettings
+import app.morphe.patches.youtube.utils.patch.PatchList.WEBVIEW_SIGN_IN
+import app.reseam.patch.ReseamPatch
+import app.reseam.patch.patch
 
 import app.reseam.patch.settings.section
 import app.morphe.patches.youtube.utils.settings.youtubeSettings
@@ -18,6 +20,7 @@ import app.morphe.patches.youtube.utils.settings.YouTubeSettingsLayout
 import app.morphe.patches.youtube.utils.settings.YouTubeSettingsPages
 import app.morphe.extension.youtube.settings.YouTubeSettingsStrings
 import app.morphe.extension.shared.settings.YouTubeSharedSettings
+import app.morphe.patches.shared.misc.potoken.poTokenEnabledByDefault
 import app.morphe.extension.shared.patches.bindings.GmsCoreSupport
 import app.morphe.patches.shared.gms.gmsCoreSupportPatch
 import app.morphe.patches.youtube.utils.compatibility.Constants.COMPATIBILITY_YOUTUBE
@@ -32,13 +35,14 @@ import app.morphe.patches.youtube.utils.settings.updatePackageName
 import app.reseam.patch.before
 
 @Suppress("unused")
-val gmsCoreSupportPatch = gmsCoreSupportPatch(
+val gmsCoreSupportPatch: ReseamPatch = gmsCoreSupportPatch(
     name = GMSCORE_SUPPORT.title,
     description = GMSCORE_SUPPORT.summary,
     fromPackageName = YOUTUBE_PACKAGE_NAME,
     spoofedPackageSignature = "24bb24c05e47e0aefa68a58a766179d9b613a600",
     mainActivityOnCreateFingerprint = mainActivityFingerprint,
-    block = { knownToKeyring ->
+    webViewEnabled = { WEBVIEW_SIGN_IN.included },
+    block = {
         dependsOn(
             sharedExtensionPatch,
             deviceComplianceCheckPatch,
@@ -49,26 +53,17 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
         )
 
         compatibleWith(COMPATIBILITY_YOUTUBE)
-
-        // Spoofing video streams is on by default when GmsCore support is applied.
-        settings(
-            youtubeSettings,
-            section(
+    },
+    registerSettings = { signIn ->
+        youtubeSettings.register(gmsCoreSupportPatch, buildList {
+            add(section(
                 YouTubeSettingsPages.spoofVideoStreamsScreen,
                 YouTubeSettingsStrings.sectionRevancedSpoofVideoStreamsScreenTitle,
-                YouTubeSharedSettings.spoofVideoStreams.copy(default = true),
-            ),
-            *YouTubeSettingsLayout.GMS_CORE_SETTINGS,
-        )
-        settings(youtubeSettings) {
-            val baseSignIn = GmsCoreSettings.googleSignIn
-            val signIn = if (knownToKeyring()) baseSignIn else baseSignIn.copy(
-                default = "gmscore", choices = baseSignIn.choices.filter { it.value != "play_services" },
-            )
-            listOf(
-                section(YouTubeSettingsPages.misc, YouTubeSettingsStrings.sectionRevancedPreferenceScreenMiscTitle, signIn),
-            )
-        }
+                YouTubeSharedSettings.spoofVideoStreams.copy(default = !poTokenEnabledByDefault),
+            ))
+            addAll(YouTubeSettingsLayout.GMS_CORE_SETTINGS)
+            if (signIn != null) add(section(YouTubeSettingsPages.misc, YouTubeSettingsStrings.sectionRevancedPreferenceScreenMiscTitle, signIn))
+        })
     },
     executeBlock = { packageName, _ ->
         updatePackageName(packageName)
@@ -83,3 +78,12 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
         }
     },
 )
+
+@Suppress("unused")
+val webViewSignInPatch = patch(WEBVIEW_SIGN_IN.title) {
+    description(WEBVIEW_SIGN_IN.summary)
+    enabledByDefault(false)
+    compatibleWith(COMPATIBILITY_YOUTUBE)
+    dependsOn(gmsCoreSupportPatch)
+    execute { WEBVIEW_SIGN_IN.markIncluded() }
+}
